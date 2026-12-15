@@ -4,16 +4,19 @@ using System.Xml;
 using LoxoneStudio.Core;
 using LoxoneStudio.Loxone;
 
-if (args is not (["inspect" or "validate" or "pages" or "expand", _] or ["export", _, _] or
-    ["rename-page", _, _, _, _] or ["compile-lighting", _, _, _]))
+if (args is not (["inspect" or "validate" or "pages" or "expand" or "preview", _] or ["export" or "bindings", _, _] or
+    ["rename-page", _, _, _, _] or ["compile-lighting" or "compile", _, _, _]))
 {
     Console.Error.WriteLine("""
         loxstudio inspect <source>
         loxstudio validate <source>
         loxstudio pages <source>
+        loxstudio bindings <source> <page-title>
         loxstudio export <source> <new-file>
         loxstudio rename-page <source> <page-id> <new-title> <new-file>
         loxstudio expand <graph.json>
+        loxstudio preview <program.json>
+        loxstudio compile <source> <program.json> <new-file>
         loxstudio compile-lighting <source> <lighting-plan.json> <new-file>
         """);
     return args is ["--help"] ? 0 : 2;
@@ -46,10 +49,26 @@ try
         Print(Expansion.Expand(ReadJson<StudioProgram>(args[1])));
         return 0;
     }
+    if (args[0] == "preview")
+    {
+        Print(SubgraphCompiler.Preview(SubgraphProgram.Load(args[1])));
+        return 0;
+    }
     var project = NativeProject.Load(args[1]);
     var index = project.Index;
     switch (args[0])
     {
+        case "compile":
+            var compiled = SubgraphCompiler.Compile(project, SubgraphProgram.Load(args[2]));
+            compiled.Project.ExportNew(args[3]);
+            Print(new
+            {
+                Pages = compiled.Pages.Select(p => p.Instance.Page),
+                Blocks = compiled.Pages.Sum(p => p.Blocks.Count), Wires = compiled.Pages.Sum(p => p.Wires.Count),
+                Connections = compiled.Project.Index.Connections.Count,
+                Problems = compiled.Project.Index.Problems.Count
+            });
+            break;
         case "compile-lighting":
             var plan = ReadJson<LightingPlan>(args[2]);
             var build = LightingCompiler.Compile(project, plan);
@@ -80,6 +99,27 @@ try
             var contents = index.Objects.Values.ToLookup(o => o.PageId);
             Print(index.Pages.Select(p => new { p.Id, p.Title, Objects = contents[p.Id].Count() }));
             break;
+        case "bindings":
+            if (index.Problems.Count > 0)
+                throw new InvalidDataException("Project has unresolved issues. Run validate for details.");
+            var pages = index.Pages.Where(p => p.Title == args[2]).ToArray();
+            if (pages.Length != 1) throw new InvalidDataException("Expected one matching page title.");
+            var pins = index.Connectors.Values.ToLookup(p => p.ObjectId);
+            Print(index.Objects.Values
+                .Where(o => o.ParentId == pages[0].Id && o.Type is "InputRef" or "OutputRef")
+                .OrderBy(o => o.Id, StringComparer.Ordinal)
+                .Select(o =>
+                {
+                    var device = index.Objects[o.ReferenceId!];
+                    bool input = o.Type == "InputRef";
+                    return new
+                    {
+                        Direction = input ? "input" : "output", device.Title, device.Type, o.Id,
+                        Pins = pins[o.Id].Select(p => p.Key)
+                            .Where(k => input ? k is "Q" or "AQ" : k is "I" or "AI").Order()
+                    };
+                }));
+            break;
         case "validate":
             Print(new { Valid = index.Problems.Count == 0, index.Problems });
             break;
@@ -96,7 +136,7 @@ try
 }
 catch (JsonException ex)
 {
-    Console.Error.WriteLine($"Invalid graph at {ex.Path} (line {ex.LineNumber + 1}).");
+    Console.Error.WriteLine($"Invalid graph at {ex.Path} (line {ex.LineNumber + 1}). {ex.Message}");
     return 1;
 }
 catch (XmlException ex)

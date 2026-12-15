@@ -1,0 +1,63 @@
+{
+  "functions": {
+    "RoomLight": {
+      "inputs": { "button": "Boolean", "motion": "Boolean" },
+      "outputs": { "lamp": "Boolean" },
+      "parameters": {
+        "startDelay": { "type": "Duration", "default": 1 },
+        "timeout": { "type": "Duration" },
+        "motionPulse": { "type": "Duration", "default": 0.5 },
+        "timerPulse": { "type": "Duration", "default": 0.1 },
+        "remember": { "type": "Boolean", "default": true }
+      },
+      "nodes": {
+        "controller": { "native": "LightController2" },
+        "pulse": {
+          "native": "Monoflop", "label": "Pulse", "adopt": {},
+          "args": { "Time": "$motionPulse" }
+        },
+        "active": { "native": "And", "label": "Lit", "adopt": {} },
+        "start": {
+          "native": "OnPulseDelay", "label": "Wait", "adopt": { "remanent": false },
+          "args": { "Delay": "$startDelay", "Time": "$timerPulse" }
+        },
+        "timeout": {
+          "native": "OnPulseDelay", "label": "Off", "adopt": { "remanent": true },
+          "args": { "Delay": "$timeout", "Time": "$timerPulse", "Remanence": "$remember" }
+        }
+      },
+      "wires": [
+        { "from": "in.button", "to": "controller.in.I1" },
+        { "from": "in.motion", "to": "pulse.in.InputTrigger" },
+        { "from": "pulse.out.Q", "to": "active.in.I1" },
+        { "from": "controller.out.AQ1", "to": "active.in.I2" },
+        { "from": "in.button", "to": "start.in.InputTrigger[0]" },
+        { "from": "active.out.Q", "to": "start.in.InputTrigger[1]" },
+        { "from": "start.out.Q", "to": "timeout.in.InputTrigger[0]" },
+        { "from": "active.out.Q", "to": "timeout.in.Reset" },
+        { "from": "timeout.out.Q", "to": "controller.in.Reset" },
+        { "from": "controller.out.AQ1", "to": "out.lamp" }
+      ]
+    }
+  },
+  "instances": [
+    {
+      "page": "103", "function": "RoomLight",
+      "inputs": {
+        "button": { "type": "VoltageIn", "pin": "AQ" },
+        "motion": { "type": "TreeSensor", "pin": "AQ" }
+      },
+      "outputs": { "lamp": { "type": "Actor", "pin": "AI" } },
+      "args": { "timeout": 600 }
+    },
+    {
+      "page": "202", "function": "RoomLight",
+      "inputs": {
+        "button": { "type": "DigitalIn", "pin": "AQ" },
+        "motion": { "type": "Memory", "pin": "Q" }
+      },
+      "outputs": { "lamp": { "type": "Actor", "pin": "AI" } },
+      "args": { "timeout": 300, "startDelay": 0.5 }
+    }
+  ]
+}

@@ -1,0 +1,178 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace LoxoneStudio.Loxone;
+
+internal static class NativeEmitter
+{
+    internal static void Emit(XElement page, ProjectIndex index, PageGraph graph)
+    {
+        var call = graph.Instance;
+        var objects = page.Elements("C").ToLookup(o => Attribute(o, "Type"));
+        var claimed = new HashSet<XElement>();
+        var sources = new Dictionary<string, XElement>();
+        var targets = new Dictionary<string, XElement>();
+        var gates = new List<XElement>();
+        var managed = new List<XElement>();
+
+        XElement Select(IEnumerable<XElement> candidates, string role)
+        {
+            var matches = candidates.Take(2).ToArray();
+            if (matches.Length != 1 || !claimed.Add(matches[0]))
+                throw new InvalidDataException($"Page {call.Page} requires one unambiguous, distinct {role}.");
+            return matches[0];
+        }
+
+        XElement Bind(string name, Binding binding, bool input)
+        {
+            var reference = Select(objects[input ? "InputRef" : "OutputRef"].Where(o =>
+                (binding.Id == null || Attribute(o, "U") == binding.Id) &&
+                index.Objects[Attribute(o, "Ref")].Type == binding.Type), $"{name} ({binding.Type})");
+            if (input && !reference.Elements("Co").Elements("In").Any())
+                throw new InvalidDataException($"Unconnected input reference {name} on page {call.Page}.");
+            return Pin(reference, binding.Pin);
+        }
+
+        foreach (var (name, binding) in call.Inputs) sources.Add($"root.in.{name}", Bind(name, binding, true));
+        foreach (var (name, binding) in call.Outputs) targets.Add($"root.out.{name}", Bind(name, binding, false));
+
+        // Adoption is explicit. With no existing helper set, generate the set from scratch.
+        var adoptExisting = graph.Blocks.Any(b => b.Adopt != null && !Primitive.Get(b.NativeType).Imported &&
+            objects[b.NativeType].Any());
+        var byId = page.Elements("C").ToDictionary(o => Attribute(o, "U"));
+        int position = 0;
+        foreach (var block in graph.Blocks)
+        {
+            var spec = Primitive.Get(block.NativeType);
+            var title = $"{block.Label ?? block.Path[5..]} {call.Page}";
+            string Id(string key) => StableId(Attribute(page, "U"), block.Path, key);
+            XElement? prior = null;
+            if (block.Adopt is not ({ Id: not null } or { Title: not null }) &&
+                byId.TryGetValue(Id("block"), out var stable))
+            {
+                if (Attribute(stable, "Type") != block.NativeType || !claimed.Add(stable))
+                    throw new InvalidDataException($"Conflicting generated identity for {block.Path}.");
+                prior = stable;
+            }
+            else if (spec.Imported || block.Adopt != null && adoptExisting)
+            {
+                var selector = block.Adopt;
+                var candidates = objects[block.NativeType].Where(o =>
+                    (selector?.Id == null || Attribute(o, "U") == selector.Id) &&
+                    (selector?.Title == null || (string?)o.Attribute("Title") == selector.Title));
+                if (selector?.Remanent is bool remanent)
+                {
+                    // After migration a parameter can change remanence. Prefer the
+                    // already assigned label to keep the timer's identity on rebuild.
+                    var labeled = candidates.Where(o => (string?)o.Attribute("Title") == title).ToArray();
+                    candidates = labeled.Length != 0 ? labeled : candidates.Where(o =>
+                        ((string?)Pin(o, "Remanence").Attribute("Inv") == "true") == remanent);
+                }
+                prior = Select(candidates, block.Path);
+            }
+            else if (block.Adopt is { Id: not null } or { Title: not null })
+                throw new InvalidDataException($"Missing selected block {block.Path} on {call.Page}.");
+
+            var node = prior ?? Create(spec, Id, position);
+            position++;
+            foreach (var key in spec.Keys) _ = Pin(node, key);
+            if (!spec.Imported || block.Label != null) node.SetAttributeValue("Title", title);
+            foreach (var (key, value) in block.Settings)
+            {
+                var pin = Pin(node, key);
+                if (key == "Remanence") pin.SetAttributeValue("Inv", value.GetBoolean() ? "true" : null);
+                else pin.SetAttributeValue("Def", XmlConvert.ToString(value.GetDecimal()));
+            }
+            if (prior == null) page.Add(node);
+            if (block.NativeType is "And" or "Or") gates.Add(node);
+            if (!spec.Imported) managed.Add(node);
+            foreach (var port in spec.Block.Outputs)
+                sources.Add($"{block.Path}.out.{port.Name}", Pin(node, port.Name));
+            foreach (var port in spec.Block.Inputs)
+            {
+                var pin = Pin(node, port.Name);
+                string name = $"{block.Path}.in.{port.Name}";
+                if (port.Type is Core.FixedArray array)
+                    for (int i = 0; i < array.Length; i++) targets.Add($"{name}[{i}]", pin);
+                else targets.Add(name, pin);
+            }
+        }
+
+        var incoming = targets.Values.Distinct().ToDictionary(p => p, _ => new List<string>());
+        foreach (var wire in graph.Wires)
+        {
+            var ids = incoming[targets[wire.To]];
+            string id = Attribute(sources[wire.From], "U");
+            if (ids.Contains(id)) throw new InvalidDataException($"Duplicate native link at {wire.To}.");
+            ids.Add(id);
+        }
+
+        foreach (var node in managed)
+            foreach (var pin in node.Elements("Co"))
+                if (!incoming.ContainsKey(pin) && pin.Elements("In").Any())
+                    throw new InvalidDataException($"Page {call.Page} contains an unsupported helper connection.");
+
+        // Keep a reversed commutative gate when it already has the desired drivers.
+        foreach (var gate in gates)
+        {
+            var a = Pin(gate, "I1");
+            var b = Pin(gate, "I2");
+            if (a.Attribute("Inv") == null && b.Attribute("Inv") == null &&
+                Drivers(a).SequenceEqual(incoming[b]) && Drivers(b).SequenceEqual(incoming[a]))
+                (incoming[a], incoming[b]) = (incoming[b], incoming[a]);
+        }
+        var allowed = sources.Values.Select(p => Attribute(p, "U")).ToHashSet();
+        foreach (var (pin, ids) in incoming)
+        {
+            var old = Drivers(pin).ToList();
+            if (old.Any(id => !allowed.Contains(id)))
+                throw new InvalidDataException($"Page {call.Page} has an external driver on managed pin {Attribute(pin, "K")}.");
+            if (old.Count == 0 && ids.Count == 0) continue;
+            pin.Nodes().OfType<XText>().Where(t => string.IsNullOrWhiteSpace(t.Value)).Remove();
+            // Retain order and vendor metadata for connections that survive a build.
+            foreach (var link in pin.Elements("In").ToArray())
+            {
+                string driver = Attribute(link, "Input");
+                if (!ids.Remove(driver)) link.Remove();
+            }
+            int count = pin.Elements("In").Count() + ids.Count;
+            pin.SetAttributeValue("Nc", count == 0 ? null : count);
+            foreach (var id in ids) pin.Add(new XElement("In", new XAttribute("Input", id)));
+        }
+    }
+
+    private static XElement Create(Primitive spec, Func<string, string> id, int position)
+    {
+        int x = 2880 + (position % 5) * 2112, y = 8640 + (position / 5) * 1344;
+        int height = spec.Block.Name switch { "Not" => 504, "OnPulseDelay" => 888, _ => 696 };
+        var node = new XElement("C", new XAttribute("Type", spec.Block.Name),
+            new XAttribute("V", 179), new XAttribute("U", id("block")),
+            new XAttribute("Px", x), new XAttribute("Py", y), new XAttribute("Px2", x + 1344),
+            new XAttribute("Py2", y + height), new XAttribute("Cl", "141,255,112"),
+            new XAttribute("Nio", spec.Keys.Length), new XAttribute("WF", 16384));
+        foreach (var key in spec.Keys)
+            node.Add(new XElement("Co", new XAttribute("K", key), new XAttribute("U", id(key))));
+        return node;
+    }
+
+    private static IEnumerable<string> Drivers(XElement pin) => pin.Elements("In").Select(e => Attribute(e, "Input"));
+
+    private static XElement Pin(XElement block, string key)
+    {
+        var matches = block.Elements("Co").Where(c => (string?)c.Attribute("K") == key).ToArray();
+        return matches.Length == 1 ? matches[0] :
+            throw new InvalidDataException($"Expected one {key} connector on {Attribute(block, "Type")}.");
+    }
+
+    private static string Attribute(XElement node, string key) => (string?)node.Attribute(key)
+        ?? throw new InvalidDataException($"Missing {key} on {node.Name}.");
+
+    private static string StableId(string page, string path, string key)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"LoxoneStudio/{page}/{path}/{key}"));
+        string hex = Convert.ToHexStringLower(hash);
+        return $"{hex[..8]}-{hex[8..12]}-{hex[12..16]}-ffff{hex[16..28]}";
+    }
+}

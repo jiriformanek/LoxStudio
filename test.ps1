@@ -24,3 +24,8 @@ if ($LASTEXITCODE -or $graph.Blocks.Count -ne 2 -or $graph.Wires.Count -ne 6 -or
     throw 'Room example failed.'
 }
 Write-Output 'Room example passed.'
+$preview = & $sdk $cli preview "$PSScriptRoot/examples/lighting.json" | ConvertFrom-Json
+if ($LASTEXITCODE -or $preview.Count -ne 2 -or $preview[0].Blocks.Count -ne 5 -or $preview[1].Wires.Count -ne 10) {
+    throw 'Lighting preview failed.'
+}
+Write-Output 'Lighting preview passed.'

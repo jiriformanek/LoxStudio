@@ -19,8 +19,14 @@ Users build their own functions from native primitives, wrappers and other funct
 
 Target a dark WPF workspace with Blueprint-style interaction, a continuously pannable canvas and independent logical graphs. Keep rendering separate from compilation and measure interaction performance before committing to a canvas library. Use a mapping table from graph, group or instance to native page. Multiple graphs may share a native page. One graph can span several native pages.
 
+## Subgraph compilation
+
+The command-line frontend reads named subgraphs and page calls from JSON. Each call resolves its own parameters, including defaults and arguments passed from a parent. The compiler specializes each call into a Core function and records the native settings by instance path. The existing expander checks pin types, follows connections through function boundaries and produces flat wires. Preview stops here. The native writer then binds references and applies the page edits in memory before creating a new file.
+
+Only the primitive catalog and XML writer need to know about native connectors. The [RoomLight example](examples/lighting.json) owns its topology. The original lighting CLI translates its older arguments into page calls for the bundled example.
+
 ## First native translation
 
 The lighting plan maps each RoomLight instance to a native page. Page 103 binds motion to a physical sensor and page 202 binds it to a memory reference. Start delay and timeout vary by room. Each instance expands to five native blocks and ten wires. Two separate trigger slots in the graph become two input links on one native timer connector.
 
-The compiler keeps the existing controller profile, scenes, hardware bindings and native identities. It locates the timeout by remanence and preserves existing AND input order. For pages without helpers, new IDs derive from the page ID, block role and connector key so that reordering the plan keeps identities stable. Tests cover generation from an unwired controller and migration of both existing pages. Offline Config verification covers the migrated project.
+The compiler keeps the existing controller profile, scenes, hardware bindings and native identities. It locates the timeout by remanence during migration and preserves existing AND input order. For new blocks, IDs derive from the page ID, instance path and connector key so that reordering the plan keeps identities stable. Tests cover generation from an unwired controller and migration of both existing pages. Offline Config verification covers the migrated project.

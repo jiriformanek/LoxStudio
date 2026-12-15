@@ -1,0 +1,44 @@
+{
+  "functions": {
+    "Pulse": {
+      "inputs": { "trigger": "Boolean" },
+      "outputs": { "active": "Boolean" },
+      "parameters": { "seconds": { "type": "Duration", "default": 1 } },
+      "nodes": {
+        "timer": { "native": "Monoflop", "args": { "Time": "$seconds" } }
+      },
+      "wires": [
+        { "from": "in.trigger", "to": "timer.in.InputTrigger" },
+        { "from": "timer.out.Q", "to": "out.active" }
+      ]
+    },
+    "AnyActivity": {
+      "inputs": { "left": "Boolean", "right": "Boolean" },
+      "outputs": { "active": "Boolean" },
+      "parameters": { "hold": { "type": "Duration" } },
+      "nodes": {
+        "a": { "call": "Pulse" },
+        "b": { "call": "Pulse", "args": { "seconds": "$hold" } },
+        "either": { "native": "Or" }
+      },
+      "wires": [
+        { "from": "in.left", "to": "a.in.trigger" },
+        { "from": "in.right", "to": "b.in.trigger" },
+        { "from": "a.out.active", "to": "either.in.I1" },
+        { "from": "b.out.active", "to": "either.in.I2" },
+        { "from": "either.out.Q", "to": "out.active" }
+      ]
+    }
+  },
+  "instances": [
+    {
+      "page": "Test", "function": "AnyActivity",
+      "inputs": {
+        "left": { "type": "DigitalIn", "pin": "Q" },
+        "right": { "type": "Memory", "pin": "Q" }
+      },
+      "outputs": { "active": { "type": "Actor", "pin": "AI" } },
+      "args": { "hold": 5 }
+    }
+  ]
+}

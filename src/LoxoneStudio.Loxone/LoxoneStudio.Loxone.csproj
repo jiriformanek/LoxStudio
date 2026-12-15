@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../LoxoneStudio.Core/LoxoneStudio.Core.csproj" />
+    <EmbeddedResource Include="../../examples/lighting.json" LogicalName="lighting.json" />
   </ItemGroup>
 </Project>
