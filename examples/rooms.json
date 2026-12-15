@@ -1,0 +1,78 @@
+{
+  "globals": [
+    { "name": "nightMode", "scope": "Global", "type": { "type": "scalar", "kind": "Boolean" } }
+  ],
+  "root": {
+    "name": "House",
+    "inputs": [
+      {
+        "name": "rooms",
+        "type": {
+          "type": "array", "length": 2,
+          "element": {
+            "type": "struct", "name": "Sensors",
+            "fields": [
+              { "name": "button", "type": { "type": "scalar", "kind": "Boolean" } },
+              { "name": "motion", "type": { "type": "scalar", "kind": "Boolean" } }
+            ]
+          }
+        }
+      }
+    ],
+    "outputs": [
+      { "name": "activity", "type": { "type": "array", "length": 2, "element": { "type": "scalar", "kind": "Boolean" } } }
+    ],
+    "variables": [],
+    "instances": [
+      {
+        "name": "room", "count": 2,
+        "definition": {
+          "type": "function", "name": "AnyActivity",
+          "inputs": [
+            {
+              "name": "sensors",
+              "type": {
+                "type": "struct", "name": "Sensors",
+                "fields": [
+                  { "name": "button", "type": { "type": "scalar", "kind": "Boolean" } },
+                  { "name": "motion", "type": { "type": "scalar", "kind": "Boolean" } }
+                ]
+              }
+            }
+          ],
+          "outputs": [
+            { "name": "active", "type": { "type": "scalar", "kind": "Boolean" } }
+          ],
+          "variables": [
+            { "name": "previous", "scope": "Instance", "remanent": true, "type": { "type": "scalar", "kind": "Boolean" } },
+            { "name": "scratch", "scope": "Local", "type": { "type": "scalar", "kind": "Number" } }
+          ],
+          "instances": [
+            {
+              "name": "combine",
+              "definition": {
+                "type": "native", "name": "Or",
+                "inputs": [
+                  { "name": "I1", "type": { "type": "scalar", "kind": "Boolean" } },
+                  { "name": "I2", "type": { "type": "scalar", "kind": "Boolean" } }
+                ],
+                "outputs": [
+                  { "name": "Q", "type": { "type": "scalar", "kind": "Boolean" } }
+                ]
+              }
+            }
+          ],
+          "wires": [
+            { "from": "in.sensors.button", "to": "combine.in.I1" },
+            { "from": "in.sensors.motion", "to": "combine.in.I2" },
+            { "from": "combine.out.Q", "to": "out.active" }
+          ]
+        }
+      }
+    ],
+    "wires": [
+      { "from": "in.rooms[]", "to": "room[].in.sensors", "count": 2 },
+      { "from": "room[].out.active", "to": "out.activity[]", "count": 2 }
+    ]
+  }
+}

@@ -1,0 +1,50 @@
+# LoxoneStudio
+
+LoxoneStudio is a Windows visual programming project for building reusable functions and exporting editable Loxone Config projects. The first implementation provides a .NET 10 command-line tool, a native XML reader and writer, and a function expansion prototype.
+
+## Try it
+
+Open `LoxoneStudio.slnx` or run these commands from the workspace in PowerShell. The test script prefers the workspace SDK in `.tools/dotnet` when present. A fresh checkout needs a .NET 10 SDK.
+
+```powershell
+./test.ps1
+$cli = './src/LoxoneStudio.Cli/bin/Release/net10.0/loxstudio.exe'
+& $cli expand ./examples/rooms.json
+```
+
+The public [room example](examples/rooms.json) expands one function twice. Each call accepts a structured pair of switch and motion signals and produces an activity signal. The flattened graph contains two OR blocks, six wires, two independent sets of variables and one global variable. This example runs independently of the sample house.
+
+The private integration test expects the original Config 17.3.11.23 fixture. On a machine with just that file under `Sample/`, run the following. After the first restore, add `-NoRestore` to run offline.
+
+```powershell
+$source = (Get-ChildItem ./Sample -File -Filter *.Loxone).FullName
+./test.ps1 -Sample $source
+& $cli inspect $source
+& $cli validate $source
+$pages = & $cli pages $source | ConvertFrom-Json
+$pages | Format-Table
+```
+
+To produce an untouched copy or test a native page rename, use new paths for every export. The commands refuse to overwrite existing files.
+
+```powershell
+New-Item -ItemType Directory -Force ./Build | Out-Null
+& $cli export $source ./Build/Copy.Loxone
+$page = $pages | Where-Object Title -eq '103'
+& $cli rename-page $source $page.Id '103 Studio' ./Build/Renamed.Loxone
+```
+
+## What is verified
+
+- The sample contains 49 pages, 2,508 objects and 11,721 connectors. All 2,379 input links and 634 object references resolve. Of the input links, 150 cross native page boundaries.
+- Unedited export preserves every byte. A page rename changes only the XML attribute value. Undoing the sample rename restores the exact source bytes. Config 17.3.11.23 opened a renamed test copy and displayed the updated page.
+- Validation checks object and connector identifiers, references, input links and declared connection counts. It cannot certify hardware behavior, API availability, or Miniserver execution.
+- Expansion handles nested calls, fixed arrays, compile-time repetitions and structured wires. It rejects incompatible pins, duplicate drivers, recursive definitions and excessive expansion. The test suite includes 1,000 repeated calls.
+
+## Boundaries
+
+The XML adapter retains the complete UTF-8 document, including device commands, virtual I/O, Modbus settings, opaque scripting and unknown vendor data. The only implemented native edit is page renaming. Preserve the source in a private location. The project and its exports may contain credentials, personal information and network configuration. The sample, native files, build folder and local SDK are ignored by Git.
+
+The graph expander currently emits intermediate JSON. Writing newly expanded blocks and their connections into native XML, live variable reads and writes, remanence on the controller, execution sequencing, graph-to-page mapping and the dark Blueprint editor are pending. The tool has no deployment command.
+
+See [design decisions](DESIGN.md) for the intended editor and compiler behavior.
