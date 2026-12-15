@@ -1,6 +1,25 @@
 # LoxoneStudio
 
-LoxoneStudio compiles reusable functions into editable Loxone Config projects. The Windows command-line tool reads JSON definitions and native project XML. You can edit functions, wire blocks and change per-room parameters without rebuilding the tool.
+LoxoneStudio compiles reusable functions into editable Loxone Config projects. The Windows Blueprint editor and command-line tool share one JSON format. You can edit functions, wire blocks and change per-room parameters without rebuilding the tool.
+
+## Blueprint editor
+
+On Windows with the .NET 10 SDK, run the editor from the repository root.
+
+```powershell
+dotnet run --project ./src/LoxoneStudio.Editor
+```
+
+The editor opens an untitled copy of [RoomLight](examples/lighting.json). Use **Save** to give your program a private JSON file. **Open** loads another program, such as [the nested call example](examples/activity.json). **New** starts a blank program.
+
+1. Select **202** under **Page instances**, change the timeout to 420 seconds and press Enter. Selecting **103** shows its independent 600-second timeout. Select a parameter in the sidebar to change the shared default.
+2. Select a block to set its label, matching mode and arguments. Click a parameter chip to use the enclosing function's value. Use **Apply** or Enter to commit fields. Switching selections also applies edits. Escape cancels the pending edits.
+3. Use **+** beside each sidebar section to add functions, Boolean ports, parameters and page instances. Right-click the canvas or use **Add node** to insert a native block or call another function. Double-click a call to open its definition.
+4. Drag from an output pin to an input pin to connect them. A new connection replaces that input's driver. Right-click an input to disconnect it. Select a wire or block and press Delete to remove it. Undo and redo use Ctrl+Z and Ctrl+Y.
+5. Drag blocks to arrange them. Pan by dragging the background, zoom with the wheel and press F to fit. The JSON stores the canvas layout separately from Config drawing coordinates.
+6. **Validate** (F5) checks expansion for the configured page instances. **Compile** asks for the original Config project and a new export filename. The compiler checks the actual native bindings at this step. Open the output in Config to review it.
+
+For a new function, choose a name in **Details**. Add inputs, outputs and parameters, connect the blocks, then add a page instance or call it from an existing function. Set page bindings using the device types, pins and optional reference IDs from the CLI `bindings` command below. See [the subgraph guide](SUBGRAPHS.md) for native matching rules and the supported blocks.
 
 ## Try it
 
@@ -65,6 +84,6 @@ The original `compile-lighting` command still accepts [room-light.json](examples
 
 The XML adapter retains the complete UTF-8 document, including device commands, virtual I/O, Modbus settings, opaque scripting and unknown vendor data. Preserve the source in a private location. The project and its exports may contain credentials, personal information and network configuration. The sample, native files, build folder and local SDK are ignored by Git.
 
-Native export supports user-defined functions with Boolean signal ports, Boolean and Duration parameters, and the six primitives listed in [the guide](SUBGRAPHS.md). Each native page can host one top-level call containing multiple nested calls. Live variable reads and writes, variable remanence, execution sequencing and the dark Blueprint editor are pending. The tool has no deployment command.
+Native export supports user-defined functions with Boolean signal ports, Boolean and Duration parameters, and the six primitives listed in [the guide](SUBGRAPHS.md). Each native page can host one top-level call containing multiple nested calls. Live variable reads and writes, variable remanence and execution sequencing are pending. The tool has no deployment command.
 
 See [design decisions](DESIGN.md) for the intended editor and compiler behavior.

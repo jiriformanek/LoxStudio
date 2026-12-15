@@ -17,7 +17,7 @@ Users build their own functions from native primitives, wrappers and other funct
 
 ## Editor and export
 
-Target a dark WPF workspace with Blueprint-style interaction, a continuously pannable canvas and independent logical graphs. Keep rendering separate from compilation and measure interaction performance before committing to a canvas library. Use a mapping table from graph, group or instance to native page. Multiple graphs may share a native page. One graph can span several native pages.
+The dark WPF editor draws nodes and wires on a pannable canvas. It edits the same subgraph program consumed by the CLI. The optional per-function `layout` maps node keys, including `in` and `out`, to logical canvas positions. These positions have no effect on native layout or execution. The editor keeps undo snapshots in memory and writes JSON through a temporary file. The compiler currently maps one top-level call to each native page. More flexible graph-to-page mapping remains a goal.
 
 ## Subgraph compilation
 

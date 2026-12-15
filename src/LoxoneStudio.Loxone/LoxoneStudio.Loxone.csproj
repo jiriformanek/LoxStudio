@@ -5,6 +5,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="LoxoneStudio.Editor" />
+    <InternalsVisibleTo Include="LoxoneStudio.Tests" />
     <ProjectReference Include="../LoxoneStudio.Core/LoxoneStudio.Core.csproj" />
     <EmbeddedResource Include="../../examples/lighting.json" LogicalName="lighting.json" />
   </ItemGroup>

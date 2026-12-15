@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/LoxoneStudio.Cli/LoxoneStudio.Cli.csproj" />
     <Project Path="src/LoxoneStudio.Core/LoxoneStudio.Core.csproj" />
+    <Project Path="src/LoxoneStudio.Editor/LoxoneStudio.Editor.csproj" />
     <Project Path="src/LoxoneStudio.Loxone/LoxoneStudio.Loxone.csproj" />
   </Folder>
   <Folder Name="/tests/">

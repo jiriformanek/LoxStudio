@@ -1,0 +1,383 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using LoxoneStudio.Core;
+using LoxoneStudio.Loxone;
+
+namespace LoxoneStudio.Editor;
+
+internal static class Palette
+{
+    private static readonly Dictionary<string, SolidColorBrush> cache = [];
+    public static SolidColorBrush Ink(string hex)
+    {
+        if (!cache.TryGetValue(hex, out var brush))
+        {
+            brush = new((Color)ColorConverter.ConvertFromString("#" + hex));
+            brush.Freeze();
+            cache.Add(hex, brush);
+        }
+        return brush;
+    }
+}
+
+internal sealed class BlueprintCanvas : FrameworkElement
+{
+    private sealed record Pin(string Path, bool Source, Point At, string Label);
+    private sealed record Card(string Id, Rect Box, string Name, string Type, string Color, Pin[] Pins, string[] Args);
+    private readonly List<Card> cards = [];
+    private readonly Dictionary<string, Pin> pins = [];
+    private readonly List<(Wire Wire, Geometry Curve)> lines = [];
+    private readonly HashSet<string> linked = [];
+    private readonly Typeface regular = new("Segoe UI"), bold = new("Segoe UI Semibold"), code = new("Consolas");
+    private BlueprintDocument doc = null!;
+    private double scale = 1;
+    private Vector offset;
+    private Point anchor, cursor;
+    private Card? moving;
+    private Pin? pending;
+    private bool panning;
+    private string? hover;
+    public string? Selected { get; set; }
+    public string? SelectedTarget { get; set; }
+    public Action<string?> Select = _ => { };
+    public Action<string> OpenCall = _ => { };
+    public Action<Point> Library = _ => { };
+    public Action<Action> Commit = _ => { };
+    public Action<string> Hint = _ => { };
+    public Action<string> ZoomChanged = _ => { };
+    public NodePosition Center => new((ActualWidth / 2 - offset.X) / scale - 110,
+        (ActualHeight / 2 - offset.Y) / scale - 65);
+
+    public BlueprintCanvas()
+    {
+        Focusable = true;
+        ClipToBounds = true;
+        SnapsToDevicePixels = false;
+    }
+
+    private static IEnumerable<string> Names(IEnumerable<Field> fields) =>
+        fields.SelectMany(f => f.Type is FixedArray a
+            ? Enumerable.Range(0, a.Length).Select(i => $"{f.Name}[{i}]") : [f.Name]);
+
+    public void Refresh(BlueprintDocument document)
+    {
+        doc = document;
+        cards.Clear();
+        pins.Clear();
+        linked.Clear();
+        var graph = doc.Graph;
+        void Add(string id, string name, string type, string color, IEnumerable<string> left,
+            IEnumerable<string> right, NodePosition initial, string[] args)
+        {
+            var a = left.ToArray();
+            var b = right.ToArray();
+            var pos = graph.Layout?.GetValueOrDefault(id) ?? initial;
+            double width = id is "in" or "out" ? 156 : 224;
+            int rows = Math.Max(1, Math.Max(a.Length, b.Length));
+            var box = new Rect(pos.X, pos.Y, width, 59 + 29 * rows + (args.Length > 0 ? 13 + 22 * args.Length : 0));
+            var ports = new List<Pin>();
+            void Side(string[] names, bool source)
+            {
+                for (int i = 0; i < names.Length; i++)
+                {
+                    var path = id + (id is "in" or "out" ? "." : source ? ".out." : ".in.") + names[i];
+                    var pin = new Pin(path, source, new(source ? box.Right : box.Left, box.Top + 64 + 29 * i), names[i]);
+                    ports.Add(pin);
+                    pins[path] = pin;
+                }
+            }
+            Side(a, false);
+            Side(b, true);
+            cards.Add(new(id, box, name, type, color, ports.ToArray(), args));
+        }
+
+        int columns = Math.Clamp(graph.Nodes.Count, 1, 3);
+        Add("in", "Inputs", "IN", "50DFBE", [], graph.Inputs.Keys, new(0, 0), []);
+        Add("out", "Outputs", "OUT", "50DFBE", graph.Outputs.Keys, [], new(215 + 284 * columns, 0), []);
+        int n = 0;
+        foreach (var (key, node) in graph.Nodes)
+        {
+            string type = node.Native ?? node.Call ?? "?";
+            var initial = new NodePosition(215 + n % columns * 284, n / columns * 262);
+            n++;
+            string[] args = node.Args.Select(a => a.Key + "   " + a.Value).ToArray();
+            if (node.Call != null && doc.Program.Functions.TryGetValue(node.Call, out var call))
+                Add(key, node.Label ?? key, type, "B99AFF", call.Inputs.Keys, call.Outputs.Keys, initial, args);
+            else if (node.Native != null && Primitive.Names.Contains(node.Native))
+            {
+                var block = Primitive.Get(type).Block;
+                string color = type switch
+                {
+                    "LightController2" => "FFBE62", "Monoflop" or "OnPulseDelay" => "75AEFF", _ => "C99AFF"
+                };
+                Add(key, node.Label ?? key, type, color, Names(block.Inputs), Names(block.Outputs), initial, args);
+            }
+            else Add(key, key, type, "FF767E", [], [], initial, args);
+        }
+        foreach (var wire in graph.Wires) { linked.Add(wire.From); linked.Add(wire.To); }
+        Rewire();
+        InvalidateVisual();
+    }
+
+    private void Rewire()
+    {
+        lines.Clear();
+        foreach (var wire in doc.Graph.Wires)
+            if (pins.TryGetValue(wire.From, out var from) && pins.TryGetValue(wire.To, out var to))
+                lines.Add((wire, Curve(from.At, to.At)));
+    }
+
+    private Geometry Curve(Point a, Point b)
+    {
+        var g = new StreamGeometry();
+        using (var ctx = g.Open())
+        {
+            ctx.BeginFigure(a, false, false);
+            double bend = Math.Clamp((b.X - a.X) * .55, 36, 200);
+            if (b.X > a.X + 28)
+                ctx.BezierTo(new(a.X + bend, a.Y), new(b.X - bend, b.Y), b, true, true);
+            else
+            {
+                double y = Math.Abs(a.Y - b.Y) < 150 ? Math.Max(a.Y, b.Y) + 128 : (a.Y + b.Y) / 2;
+                // Find a clear horizontal lane for a feedback wire.
+                double middle = y;
+                for (int step = 0; step < 32; step++)
+                {
+                    y = middle + (step % 2 == 0 ? 1 : -1) * ((step + 1) / 2) * 16;
+                    if (!cards.Any(c => c.Box.Right >= b.X - 20 && c.Box.Left <= a.X + 20 &&
+                        y > c.Box.Top - 26 && y < c.Box.Bottom + 26)) break;
+                }
+                ctx.BezierTo(new(a.X + 85, a.Y), new(a.X + 85, y), new(a.X, y), true, true);
+                ctx.LineTo(new(b.X, y), true, true);
+                ctx.BezierTo(new(b.X - 85, y), new(b.X - 85, b.Y), b, true, true);
+            }
+        }
+        g.Freeze();
+        return g;
+    }
+
+    public void Fit()
+    {
+        if (cards.Count == 0 || ActualWidth < 1 || ActualHeight < 1) return;
+        var bounds = cards.Select(c => c.Box).Concat(lines.Select(l => l.Curve.Bounds)).Aggregate(Rect.Union);
+        scale = Math.Clamp(Math.Min((ActualWidth - 68) / bounds.Width, (ActualHeight - 80) / bounds.Height), .12, 1.22);
+        offset = new((ActualWidth - bounds.Width * scale) / 2 - bounds.Left * scale,
+            (ActualHeight - bounds.Height * scale) / 2 - bounds.Top * scale);
+        UpdatedView();
+    }
+
+    public void Zoom(double factor, Point? at = null)
+    {
+        var p = at ?? new Point(ActualWidth / 2, ActualHeight / 2);
+        var before = World(p);
+        scale = Math.Clamp(scale * factor, .12, 2.5);
+        offset = p - new Point(before.X * scale, before.Y * scale);
+        UpdatedView();
+    }
+
+    private void UpdatedView()
+    {
+        ZoomChanged($"{scale:P0}");
+        InvalidateVisual();
+    }
+
+    private Point World(Point p) => new((p.X - offset.X) / scale, (p.Y - offset.Y) / scale);
+    private Pin? HitPin(Point p) => pins.Values.FirstOrDefault(pin => (pin.At - p).Length < 12 / Math.Min(1, scale));
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        Brush Ink(string hex) => Palette.Ink(hex);
+        dc.DrawRectangle(Ink("101319"), null, new Rect(RenderSize));
+        double spacing = 24 * scale;
+        while (spacing < 14) spacing *= 2;
+        for (double y = offset.Y % spacing; y < ActualHeight; y += spacing)
+            for (double x = offset.X % spacing; x < ActualWidth; x += spacing)
+                dc.DrawEllipse(Ink("313743"), null, new(x, y), 1, 1);
+
+        dc.PushTransform(new MatrixTransform(scale, 0, 0, scale, offset.X, offset.Y));
+        void Text(string value, double x, double y, string color, double size, Typeface face,
+            double width, bool right = false)
+        {
+            var text = new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                face, size, Ink(color), VisualTreeHelper.GetDpi(this).PixelsPerDip)
+                { MaxTextWidth = width, MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis,
+                  TextAlignment = right ? TextAlignment.Right : TextAlignment.Left };
+            dc.DrawText(text, new(x, y));
+        }
+        foreach (var (wire, path) in lines)
+        {
+            bool hot = SelectedTarget == wire.To || hover == wire.From || hover == wire.To;
+            bool focus = Selected != null && (wire.From.StartsWith(Selected + ".") || wire.To.StartsWith(Selected + "."));
+            dc.DrawGeometry(null, new(Ink("101319"), 7), path);
+            dc.DrawGeometry(null, new(Ink(hot ? "FFE095" : focus ? "6DFFE0" : "41BEA9"), hot ? 4 : 2.6), path);
+        }
+        foreach (var card in cards)
+        {
+            var r = card.Box;
+            double x = r.X, y = r.Y, w = r.Width;
+            if (x + w < -offset.X / scale || x > (ActualWidth - offset.X) / scale ||
+                r.Bottom < -offset.Y / scale || y > (ActualHeight - offset.Y) / scale) continue;
+            bool selected = card.Id == Selected;
+            dc.DrawRoundedRectangle(Ink("8207080D"), null, new Rect(x + 2, y + 6, w, r.Height), 10, 10);
+            dc.DrawRoundedRectangle(Ink("202630"), null, r, 9, 9);
+            dc.DrawRoundedRectangle(Ink("22" + card.Color), null, new Rect(x, y, w, 44), 9, 9);
+            dc.DrawRoundedRectangle(null, new(Ink(selected ? "69F3CF" : "4A5363"), selected ? 2.6 : 1.2), r, 9, 9);
+            dc.DrawRoundedRectangle(Ink(card.Color), null, new Rect(x + 12, y + 12, 4, 20), 2, 2);
+            if (card.Type is "IN" or "OUT")
+                Text(card.Name, x + 26, y + 10, card.Color, 17, bold, w - 35);
+            else
+            {
+                Text(card.Name, x + 25, y + 2, "F8FAFF", 16, bold, w - 35);
+                Text(card.Type, x + 25, y + 22, card.Color, 13, regular, w - 35);
+            }
+            foreach (var pin in card.Pins)
+            {
+                bool hot = hover == pin.Path || pending == pin;
+                dc.DrawEllipse(Ink(hot || linked.Contains(pin.Path) ? "61E5C8" : "19202B"),
+                    new(Ink(hot ? "FFFFFF" : "70EAD0"), 2), pin.At, hot ? 8 : 6, hot ? 8 : 6);
+                double width = card.Id is "in" or "out" ? w - 32 : pin.Source ? 50 : w - 80;
+                Text(pin.Label, pin.Source ? r.Right - 16 - width : x + 16, pin.At.Y - 10,
+                    "E5EAF3", 15, regular, width, pin.Source);
+            }
+            if (card.Pins.Length == 0) Text("Add pins  +", x + 16, y + 54, "9FACBC", 14, regular, w - 32);
+            double line = r.Bottom - 22 * card.Args.Length - 12;
+            if (card.Args.Length > 0) dc.DrawLine(new(Ink("3B424F"), 1), new(x, line), new(r.Right, line));
+            foreach (string arg in card.Args)
+            {
+                Text(arg, x + 14, line + 6, "B4C7E4", 14, code, w - 25);
+                line += 22;
+            }
+        }
+        if (pending != null)
+            dc.DrawGeometry(null, new(Ink("ABFFEB"), 3), pending.Source ? Curve(pending.At, cursor) : Curve(cursor, pending.At));
+        dc.Pop();
+    }
+
+    protected override void OnMouseWheel(MouseWheelEventArgs e) => Zoom(e.Delta > 0 ? 1.13 : 1 / 1.13, e.GetPosition(this));
+
+    public void Cancel()
+    {
+        pending = null;
+        panning = false;
+        moving = null;
+        ReleaseMouseCapture();
+        Cursor = Cursors.Arrow;
+        Refresh(doc);
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+        if (moving != null || panning || pending != null) Cancel();
+    }
+
+    protected override void OnMouseDown(MouseButtonEventArgs e)
+    {
+        Focus();
+        var p = e.GetPosition(this);
+        anchor = World(p);
+        var pin = HitPin(anchor);
+        var card = cards.LastOrDefault(c => c.Box.Contains(anchor));
+        if (e.ChangedButton == MouseButton.Right)
+        {
+            if (pin != null && !pin.Source) Commit(() => doc.Disconnect(pin.Path));
+            else Library(p);
+            return;
+        }
+        if (e.ChangedButton == MouseButton.Left)
+        {
+            if (pin != null)
+            {
+                pending = pin;
+                cursor = pin.At;
+                CaptureMouse();
+                return;
+            }
+            SelectedTarget = null;
+            if (card != null)
+            {
+                if (e.ClickCount == 2 && doc.Graph.Nodes.GetValueOrDefault(card.Id)?.Call is string function)
+                { OpenCall(function); return; }
+                moving = card;
+                Select(card.Id);
+                CaptureMouse();
+                return;
+            }
+            var wire = lines.LastOrDefault(w => w.Curve.StrokeContains(new(Brushes.Black, 12 / scale), anchor));
+            SelectedTarget = wire.Wire?.To;
+            Select(null);
+            if (SelectedTarget != null) return;
+        }
+        panning = true;
+        Cursor = Cursors.Hand;
+        CaptureMouse();
+    }
+
+    public NodePosition At(Point p)
+    {
+        var pos = World(p);
+        return new(pos.X, pos.Y);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        var p = e.GetPosition(this);
+        cursor = World(p);
+        if (panning)
+        {
+            offset = p - new Point(anchor.X * scale, anchor.Y * scale);
+            InvalidateVisual();
+            return;
+        }
+        if (moving != null)
+        {
+            var delta = cursor - anchor;
+            delta = new(Math.Round(delta.X / 8) * 8, Math.Round(delta.Y / 8) * 8);
+            var box = moving.Box;
+            box.Offset(delta);
+            var moved = moving.Pins.Select(pin => pin with { At = pin.At + delta }).ToArray();
+            foreach (var pin in moved) pins[pin.Path] = pin;
+            int index = cards.FindIndex(c => c.Id == moving.Id);
+            if (index < 0) { Cancel(); return; }
+            cards[index] = moving with { Box = box, Pins = moved };
+            Rewire();
+            InvalidateVisual();
+            return;
+        }
+        var over = HitPin(cursor);
+        if (hover != over?.Path || pending != null)
+        {
+            hover = over?.Path;
+            Cursor = over != null ? Cursors.Cross : Cursors.Arrow;
+            InvalidateVisual();
+        }
+    }
+
+    protected override void OnMouseUp(MouseButtonEventArgs e)
+    {
+        if (!IsMouseCaptured) return;
+        var start = pending;
+        var drag = moving;
+        moving = null;
+        pending = null;
+        panning = false;
+        ReleaseMouseCapture();
+        Cursor = Cursors.Arrow;
+        if (start != null)
+        {
+            var end = HitPin(World(e.GetPosition(this)));
+            if (end != null && end.Source != start.Source)
+                Commit(() => doc.Wire(start.Source ? start.Path : end.Path, start.Source ? end.Path : start.Path));
+            else Hint("Drag between an output and an input. Right-click an input to disconnect.");
+        }
+        if (drag != null)
+        {
+            if (cards.FirstOrDefault(c => c.Id == drag.Id) is not { } found) return;
+            var box = found.Box;
+            if (box != drag.Box) Commit(() => doc.Move(drag.Id, new(box.X, box.Y)));
+        }
+        InvalidateVisual();
+    }
+}

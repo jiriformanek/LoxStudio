@@ -26,6 +26,15 @@
           "args": { "Delay": "$timeout", "Time": "$timerPulse", "Remanence": "$remember" }
         }
       },
+      "layout": {
+        "in": { "x": 0, "y": 120 },
+        "controller": { "x": 264, "y": 0 },
+        "out": { "x": 920, "y": 0 },
+        "pulse": { "x": 264, "y": 304 },
+        "active": { "x": 568, "y": 304 },
+        "start": { "x": 208, "y": 552 },
+        "timeout": { "x": 856, "y": 528 }
+      },
       "wires": [
         { "from": "in.button", "to": "controller.in.I1" },
         { "from": "in.motion", "to": "pulse.in.InputTrigger" },

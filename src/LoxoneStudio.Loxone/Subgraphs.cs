@@ -7,6 +7,7 @@ namespace LoxoneStudio.Loxone;
 public sealed record SubgraphProgram(Dictionary<string, Subgraph> Functions, IReadOnlyList<PageCall> Instances)
 {
     public static SubgraphProgram Load(string path) => Parse(File.ReadAllBytes(path));
+    public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, Options);
 
     public static SubgraphProgram Parse(ReadOnlySpan<byte> json)
     {
@@ -23,6 +24,8 @@ public sealed record SubgraphProgram(Dictionary<string, Subgraph> Functions, IRe
     private static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         RespectRequiredConstructorParameters = true,
         RespectNullableAnnotations = true,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
@@ -35,9 +38,12 @@ public sealed record Subgraph(Dictionary<string, SignalKind> Inputs, Dictionary<
     Dictionary<string, Node> Nodes, IReadOnlyList<Wire> Wires)
 {
     public Dictionary<string, Parameter> Parameters { get; init; } = [];
+    public Dictionary<string, NodePosition>? Layout { get; init; }
 }
 
-public sealed record Parameter(SignalKind Type, JsonElement Default = default);
+public sealed record NodePosition(double X, double Y);
+public sealed record Parameter(SignalKind Type,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] JsonElement Default = default);
 public sealed record Selection(bool? Remanent = null, string? Title = null, string? Id = null);
 public sealed record Node(string? Native = null, string? Call = null, string? Label = null, Selection? Adopt = null)
 {
@@ -84,6 +90,8 @@ internal sealed record Primitive(NativeBlock Block, string[] RequiredInputs, str
         new Primitive(new("LightController2", [Port("I1"), Port("Reset")], [Port("AQ1")]),
             ["I1"], ["I1", "Reset", "AQ1"], [], Imported: true)
     }.ToDictionary(p => p.Block.Name);
+
+    public static IEnumerable<string> Names => Catalog.Keys;
 
     public static Primitive Get(string type) => Catalog.TryGetValue(type, out var primitive) ? primitive :
         throw new InvalidDataException($"Unsupported native block '{type}'.");
