@@ -4,7 +4,8 @@ using System.Xml;
 using LoxoneStudio.Core;
 using LoxoneStudio.Loxone;
 
-if (args is not (["inspect" or "validate" or "pages" or "expand", _] or ["export", _, _] or ["rename-page", _, _, _, _]))
+if (args is not (["inspect" or "validate" or "pages" or "expand", _] or ["export", _, _] or
+    ["rename-page", _, _, _, _] or ["compile-lighting", _, _, _]))
 {
     Console.Error.WriteLine("""
         loxstudio inspect <source>
@@ -13,13 +14,14 @@ if (args is not (["inspect" or "validate" or "pages" or "expand", _] or ["export
         loxstudio export <source> <new-file>
         loxstudio rename-page <source> <page-id> <new-title> <new-file>
         loxstudio expand <graph.json>
+        loxstudio compile-lighting <source> <lighting-plan.json> <new-file>
         """);
     return args is ["--help"] ? 0 : 2;
 }
 
 try
 {
-    if (args[0] == "expand")
+    static T ReadJson<T>(string path) where T : class
     {
         var options = new JsonSerializerOptions
         {
@@ -30,21 +32,36 @@ try
             AllowOutOfOrderMetadataProperties = true,
             Converters = { new JsonStringEnumConverter(allowIntegerValues: false) }
         };
-        var json = File.ReadAllBytes(args[1]);
+        var json = File.ReadAllBytes(path);
         var reader = new Utf8JsonReader(json);
         // RespectNullableAnnotations does not cover collection elements.
         while (reader.Read())
             if (reader.TokenType == JsonTokenType.Null)
                 throw new InvalidDataException("Null values are unsupported. Omit optional graph fields.");
-        var program = JsonSerializer.Deserialize<StudioProgram>(json, options)
+        return JsonSerializer.Deserialize<T>(json, options)
             ?? throw new InvalidDataException("Empty graph.");
-        Print(Expansion.Expand(program));
+    }
+    if (args[0] == "expand")
+    {
+        Print(Expansion.Expand(ReadJson<StudioProgram>(args[1])));
         return 0;
     }
     var project = NativeProject.Load(args[1]);
     var index = project.Index;
     switch (args[0])
     {
+        case "compile-lighting":
+            var plan = ReadJson<LightingPlan>(args[2]);
+            var build = LightingCompiler.Compile(project, plan);
+            build.Project.ExportNew(args[3]);
+            Print(new
+            {
+                Pages = plan.Rooms.Select(r => r.Page),
+                Blocks = build.Graph.Blocks.Count, Wires = build.Graph.Wires.Count,
+                Connections = build.Project.Index.Connections.Count,
+                Problems = build.Project.Index.Problems.Count
+            });
+            break;
         case "inspect":
             Print(new
             {

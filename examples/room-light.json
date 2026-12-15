@@ -1,0 +1,20 @@
+{
+  "motionPulseSeconds": 0.5,
+  "timerPulseSeconds": 0.1,
+  "rooms": [
+    {
+      "page": "103",
+      "button": { "source": "VoltageIn", "pin": "AQ" },
+      "motion": { "source": "TreeSensor", "pin": "AQ" },
+      "startDelaySeconds": 1,
+      "timeoutSeconds": 600
+    },
+    {
+      "page": "202",
+      "button": { "source": "DigitalIn", "pin": "AQ" },
+      "motion": { "source": "Memory", "pin": "Q" },
+      "startDelaySeconds": 0.5,
+      "timeoutSeconds": 300
+    }
+  ]
+}

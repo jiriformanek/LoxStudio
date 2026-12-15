@@ -19,6 +19,8 @@ Users build their own functions from native primitives, wrappers and other funct
 
 Target a dark WPF workspace with Blueprint-style interaction, a continuously pannable canvas and independent logical graphs. Keep rendering separate from compilation and measure interaction performance before committing to a canvas library. Use a mapping table from graph, group or instance to native page. Multiple graphs may share a native page. One graph can span several native pages.
 
-## Next integration test
+## First native translation
 
-Use the lighting on pages 103 and 202 to test the first end-to-end translation. Bind the physical sensor on one page and the memory reference on the other to compatible logical inputs. Preserve the original hardware, lighting scenes, external connections and native IDs. Expose both timing values as parameters. Surface other discrepancies for review before changing behavior. Verify both exported pages offline in Loxone Config before considering any deployment.
+The lighting plan maps each RoomLight instance to a native page. Page 103 binds motion to a physical sensor and page 202 binds it to a memory reference. Start delay and timeout vary by room. Each instance expands to five native blocks and ten wires. Two separate trigger slots in the graph become two input links on one native timer connector.
+
+The compiler keeps the existing controller profile, scenes, hardware bindings and native identities. It locates the timeout by remanence and preserves existing AND input order. For pages without helpers, new IDs derive from the page ID, block role and connector key so that reordering the plan keeps identities stable. Tests cover generation from an unwired controller and migration of both existing pages. Offline Config verification covers the migrated project.

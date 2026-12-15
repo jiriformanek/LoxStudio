@@ -114,7 +114,7 @@ public class NativeProjectTests
     }
 }
 
-public class SampleTests
+public partial class SampleTests
 {
     // Keep the private fixture outside the build output and source repository.
     private static readonly string? SamplePath = Environment.GetEnvironmentVariable("LOXONESTUDIO_SAMPLE");

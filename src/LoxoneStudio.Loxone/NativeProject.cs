@@ -5,7 +5,7 @@ using System.Xml.Linq;
 namespace LoxoneStudio.Loxone;
 
 /// <summary>Immutable UTF-8 snapshot. Changes create a new, re-indexed snapshot.</summary>
-public sealed class NativeProject
+public sealed partial class NativeProject
 {
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private readonly byte[] bytes;
