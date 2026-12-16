@@ -32,6 +32,17 @@ public partial class MiniserverDialog : Window
         Port.TextChanged += (_, _) => ResetConnection();
         User.TextChanged += (_, _) => ResetConnection();
         Password.PasswordChanged += (_, _) => ResetConnection();
+        Loaded += (_, _) =>
+        {
+            string? serial = null;
+            if (original != null)
+            {
+                try { serial = original.MiniserverSerial(); }
+                catch (InvalidDataException) { serial = ""; } // No automatic selection for an ambiguous project.
+            }
+            if (Profiles.Attach(new WindowsProfiles(ConnectionKind.Ftp), serial, Host, Port, User, Password,
+                reset: ResetConnection)) ReadClick(Read, new RoutedEventArgs());
+        };
         Closing += (_, e) =>
         {
             if (operation == null) return;
@@ -61,7 +72,7 @@ public partial class MiniserverDialog : Window
     {
         operation = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         staging = writing;
-        Credentials.IsEnabled = Read.IsEnabled = LoadCopy.IsEnabled = Send.IsEnabled = false;
+        Profiles.IsEnabled = Credentials.IsEnabled = Read.IsEnabled = LoadCopy.IsEnabled = Send.IsEnabled = false;
         Dismiss.Content = writing ? "Close" : "Cancel";
         Dismiss.IsEnabled = !writing;
     }
@@ -71,7 +82,7 @@ public partial class MiniserverDialog : Window
         operation!.Dispose();
         operation = null;
         staging = false;
-        Credentials.IsEnabled = Read.IsEnabled = UploadStatus == null;
+        Profiles.IsEnabled = Credentials.IsEnabled = Read.IsEnabled = UploadStatus == null;
         Dismiss.IsEnabled = true;
         Dismiss.Content = "Close";
         LoadCopy.IsEnabled = snapshot != null && UploadStatus == null;
@@ -89,7 +100,7 @@ public partial class MiniserverDialog : Window
         {
             var token = operation!.Token;
             if (!int.TryParse(Port.Text, out int port)) throw new InvalidDataException("Enter a numeric FTP port.");
-            string user = User.Text, password = Password.Password;
+            string user = User.Text, password = Profiles.GetPassword();
             address = await MiniserverFtp.Resolve(Host.Text.Trim(), port, user, password, token);
             var target = address;
             snapshot = await Task.Run(async () =>
@@ -97,6 +108,8 @@ public partial class MiniserverDialog : Window
                 await using var ftp = await MiniserverFtp.Open(target, port, user, password, token);
                 return await MiniserverProgram.Download(ftp, token);
             }, token);
+            token.ThrowIfCancellationRequested();
+            Profiles.Connected(snapshot.Serial, port, password);
             Target.Text = $"{address}:{port}    ·    Project serial {snapshot.Serial}";
             Details.Text = $"{snapshot.Name}\nConfig {snapshot.Project.Index.ConfigVersion}    ·    {snapshot.Project.Index.Pages.Count} pages";
             if (snapshot.Matches(original))
@@ -105,7 +118,7 @@ public partial class MiniserverDialog : Window
                 Say(original == null ? "Load the server copy to bind and validate your blueprint." :
                     "The server copy differs. Load it and review your bindings before uploading.", "F6C98C");
         }
-        catch (Exception ex) { Say(Explanation(ex), "FF929C"); }
+        catch (Exception ex) { snapshot = null; Say(Explanation(ex), "FF929C"); }
         finally { Ready(); }
     }
 
@@ -164,7 +177,7 @@ public partial class MiniserverDialog : Window
             var token = operation!.Token;
             var target = address!;
             int port = int.Parse(Port.Text);
-            string user = User.Text, password = Password.Password, path = dialog.FileName;
+            string user = User.Text, password = Profiles.GetPassword(), path = dialog.FileName;
             await Task.Run(async () =>
             {
                 await using var ftp = await MiniserverFtp.Open(target, port, user, password, token);

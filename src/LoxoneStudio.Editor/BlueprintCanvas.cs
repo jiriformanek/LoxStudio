@@ -50,6 +50,9 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
     public Action<Action> Commit = _ => { };
     public Action<string> Hint = _ => { };
     public Action<string> ZoomChanged = _ => { };
+    public Action<string>? MonitorPin { get; set; }
+    public string? MonitoredPin { get; set; }
+    public IReadOnlyDictionary<string, LiveValue> Readings { get; set; } = new Dictionary<string, LiveValue>();
     public NodePosition Center => new((ActualWidth / 2 - offset.X) / scale - 110,
         (ActualHeight / 2 - offset.Y) / scale - 65);
 
@@ -228,6 +231,15 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
         string Signal(string path) => signalColors[path];
         foreach (var (wire, path) in lines)
         {
+            if (MonitorPin != null)
+            {
+                bool active = Readings.TryGetValue(wire.From, out var value) && value.Active;
+                bool selectedWire = MonitoredPin == wire.From || MonitoredPin == wire.To;
+                if (selectedWire) dc.DrawGeometry(null, new(Ink("FFCE78"), 7), path);
+                dc.DrawGeometry(null, new(Ink(active ? "5CE8B2" : value.Number.HasValue ? "7193BA" : "465366"),
+                    active ? 4 : 2.5), path);
+                continue;
+            }
             bool hot = SelectedTarget == wire.To || hover == wire.From || hover == wire.To;
             bool focus = Selected != null && (wire.From.StartsWith(Selected + ".") || wire.To.StartsWith(Selected + "."));
             dc.DrawGeometry(null, new(Ink("101319"), 7), path);
@@ -255,6 +267,19 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
             foreach (var pin in card.Pins)
             {
                 bool hot = hover == pin.Path || pending == pin;
+                if (MonitorPin != null)
+                {
+                    Readings.TryGetValue(pin.Path, out var reading);
+                    string color = reading.Active ? "5CE8B2" : reading == default ? "8795AA" : "A6C9FA";
+                    bool marked = MonitoredPin == pin.Path;
+                    double widthLive = pin.LabelWidth;
+                    double left = pin.Source ? r.Right - 16 - widthLive : x + 16;
+                    dc.DrawEllipse(Ink(color), new(Ink(marked ? "FFCE78" : hot ? "FFFFFF" : "171C25"),
+                        marked ? 3 : 1.5), pin.At, 7, 7);
+                    Text(pin.Label, left, pin.At.Y - 16, "E5EAF3", 12, regular, widthLive, pin.Source);
+                    Text(reading.Display, left, pin.At.Y - 2, color, 13, bold, widthLive, pin.Source);
+                    continue;
+                }
                 dc.DrawEllipse(Ink(hot || linked.Contains(pin.Path) ? Signal(pin.Path) : "19202B"),
                     new(Ink(hot ? "FFFFFF" : Signal(pin.Path)), 2), pin.At, hot ? 8 : 6, hot ? 8 : 6);
                 double width = pin.LabelWidth;
@@ -303,6 +328,17 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
         if (NavigateMap(p)) return;
         anchor = World(p);
         var pin = HitPin(anchor);
+        if (MonitorPin != null)
+        {
+            if (pin != null && e.ChangedButton == MouseButton.Left) MonitorPin(pin.Path);
+            else
+            {
+                panning = true;
+                Cursor = Cursors.Hand;
+                CaptureMouse();
+            }
+            return;
+        }
         var card = cards.LastOrDefault(c => c.Box.Contains(anchor));
         if (card == null && e.ChangedButton == MouseButton.Left && SelectGroup(anchor)) return;
         if (e.ChangedButton == MouseButton.Left && pin == null)

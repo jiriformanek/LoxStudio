@@ -30,20 +30,119 @@ public class PickerTests
         if (error != null) ExceptionDispatchInfo.Capture(error).Throw();
     }
 
+    private static void RenderLive()
+    {
+        var source = NativeProject.Parse("""
+            <ControlList Version="285"><C Type="Document" U="root">
+              <C Type="LoxLIVE" Serial="504F94112233" U="test"/>
+            </C></ControlList>
+            """u8);
+        var program = SubgraphProgram.Load(Path.Combine(AppContext.BaseDirectory, "lighting.json"));
+        var window = new LiveWindow(null, source, program, 0, "test.local", "443", "viewer");
+        var grid = (Grid)window.Content;
+        window.Content = null;
+        var root = new Border { Background = window.Background, Child = grid, UseLayoutRounding = true };
+        TextElement.SetForeground(root, window.Foreground);
+        TextElement.SetFontFamily(root, window.FontFamily);
+        var size = new Size(1360, 830);
+        void Layout()
+        {
+            root.Measure(size);
+            root.Arrange(new Rect(size));
+            root.UpdateLayout();
+        }
+        Layout();
+        var id = Guid.NewGuid();
+        var motion = Guid.NewGuid();
+        var lamp = Guid.NewGuid();
+        window.Connect.Content = "Disconnect";
+        window.Profiles.ProfileName.Text = "Study";
+        window.Profiles.IsEnabled = window.Login.IsEnabled = false;
+        window.ShowCatalog([new(id, "Study / Wall switch · active"), new(motion, "Study / Motion · active"),
+            new(lamp, "Study / Ceiling light · active"), new(Guid.NewGuid(), "Hall / Presence · active")]);
+        void Click(Button b)
+        {
+            Assert.True(b.IsEnabled);
+            b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        window.Search.Text = "Study";
+        Assert.Equal(3, window.States.Items.Count);
+        window.States.SelectedIndex = 0;
+        Click(window.Add);
+        window.Surface.MonitorPin!("in.button");
+        Click(window.Link);
+        window.States.SelectedIndex = 1;
+        window.Surface.MonitorPin("in.motion");
+        Click(window.Link);
+        window.States.SelectedIndex = 2;
+        window.Surface.MonitorPin("out.lamp");
+        Click(window.Link);
+        Click(window.Add);
+        window.ApplyReadings(new() { [id] = new(1), [motion] = new(0), [lamp] = new(1) });
+        Assert.True(window.Surface.Readings["controller.in.I1"].Active);
+        Assert.True(window.Surface.Readings["start.in.InputTrigger[0]"].Active);
+        Assert.Equal("0", window.Surface.Readings["in.motion"].Display);
+        Assert.True(window.Surface.Readings["controller.out.AQ1"].Active);
+        Layout();
+        static IEnumerable<string> Labels(DependencyObject node)
+        {
+            if (node is TextBlock label) yield return label.Text;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                foreach (string text in Labels(VisualTreeHelper.GetChild(node, i))) yield return text;
+        }
+        Assert.Contains("Study / Ceiling light · active", Labels(window.Watch));
+        Assert.Contains("1", Labels(window.Watch));
+        if (Environment.GetEnvironmentVariable("LOXONESTUDIO_LIVE_PREVIEW") is { Length: > 0 } file)
+        {
+            var bitmap = new RenderTargetBitmap(1360, 830, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(root);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var output = File.Create(file);
+            encoder.Save(output);
+        }
+        window.Room.SelectedIndex = 1;
+        Assert.Empty(window.Surface.Readings);
+        Assert.Equal(2, window.Watch.Items.Count);
+        window.Room.SelectedIndex = 0;
+        window.Surface.MonitorPin("controller.in.I1");
+        Click(window.Unlink);
+        Assert.False(window.Surface.Readings.ContainsKey("in.button"));
+        window.Surface.MonitorPin("out.lamp");
+        window.ClearSession();
+        Assert.Empty(window.Surface.Readings);
+        Assert.Empty(window.Watch.Items);
+        Assert.Empty(window.States.Items);
+        window.Close();
+    }
+
     private static void RenderExample()
     {
         var app = new App();
         app.InitializeComponent();
+        RenderLive();
         var server = new MiniserverDialog(null, null, () => throw new InvalidOperationException(), new([], []));
         var serverGrid = (Grid)server.Content;
-        serverGrid.Measure(new Size(560, 510));
-        serverGrid.Arrange(new Rect(0, 0, 560, 510));
+        serverGrid.Measure(new Size(580, 610));
+        serverGrid.Arrange(new Rect(0, 0, 580, 610));
         serverGrid.UpdateLayout();
         Assert.Equal("21", server.Port.Text);
         Assert.True(server.Read.IsEnabled);
         Assert.False(server.Send.IsEnabled);
         Assert.False(server.LoadCopy.IsEnabled);
         Assert.True(server.Send.ActualWidth > 100 && server.Password.ActualHeight > 20);
+        Assert.False(server.Profiles.Remember.IsChecked);
+        Assert.False(server.Profiles.Automatic.IsEnabled);
+        Assert.True(server.Profiles.Saved.ActualWidth > 120);
+        if (Environment.GetEnvironmentVariable("LOXONESTUDIO_FTP_PREVIEW") is { Length: > 0 } preview)
+        {
+            var bitmap = new RenderTargetBitmap(580, 610, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(serverGrid);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var output = File.Create(preview);
+            encoder.Save(output);
+        }
         server.Host.Text = "localhost";
         server.Password.Password = "test";
         Assert.False(server.Send.IsEnabled);

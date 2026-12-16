@@ -25,11 +25,21 @@ The editor opens an untitled copy of [RoomLight](examples/lighting.json). Use **
 
 For a new function, choose a name in **Details**. Add inputs, outputs and parameters, connect the blocks, then add a page instance or call it from an existing function. See [the subgraph guide](SUBGRAPHS.md) for native matching rules and the supported blocks.
 
+## Remember a connection
+
+In **Miniserver** or **Live**, choose **New**, enter a profile name and connection details, then check **Remember connection** before connecting. The name defaults to the host. A successful connection saves the profile and password in [Windows Credential Manager](https://learn.microsoft.com/en-us/windows/win32/api/wincred/ns-wincred-credentialw) for the current Windows user on this computer. FTP and Live use separate profiles, so a saved Live password cannot be used for FTP.
+
+- **Connect on open** optionally reconnects once when you open that dialog, including after a Studio restart. Studio selects the most recently saved profile matching the loaded project serial. Without a project, the FTP dialog selects its most recently saved profile. Opening Studio alone sends no credentials. Upload always needs confirmation.
+- Select a saved profile and leave the password blank to reuse it. To change the password, enter a new one and reconnect. Changing the host, port, user or certificate fingerprint requires entering the password again. Changes to the name and reconnect setting also take effect on the next successful connection.
+- Choose **New** before setting up another server. **Forget** deletes the selected profile and its password after confirmation. Unchecking **Remember connection** leaves an existing saved profile unchanged.
+
+Connection settings include the address, port, username, project serial, reconnect preference and any Live certificate fingerprint. Studio never saves email codes or session tokens. It does not write connection profiles into project files or the repository. If Windows storage is unavailable, you can still connect manually. Only enable automatic FTP connections on a trusted network because FTP sends the password in clear text.
+
 ## Connect to a Miniserver and upload a program
 
 The Windows editor can stage a program for the **next Miniserver restart**. This feature is experimental. It uses passive FTP and the [community-documented backup and upload format](https://github.com/discostu105/loxli/blob/main/COMMANDS.md#loxone-config). Studio does not restart the controller. Test on a spare Miniserver first.
 
-1. Use a trusted LAN or VPN. FTP sends credentials and project data in clear text. In **Miniserver**, enter the host or IPv4 address, FTP port (normally 21), user and password. **Connect** reads the latest dated ZIP in `/prog`. Check the address and project serial. Studio keeps the address, port and user in memory between dialogs and never saves the FTP password.
+1. Use a trusted LAN or VPN. FTP sends credentials and project data in clear text. In **Miniserver**, enter the host or IPv4 address, FTP port (normally 21), user and password. **Connect** reads the latest dated ZIP in `/prog`. Check the address and project serial. Unless you opt in to saving a profile, Studio keeps the address, port and user in memory only.
 2. Choose **Load server copy** to save a new private `.Loxone` file and use it for hardware bindings. This keeps your current blueprint. Review the instances and run **Validate**. Skip downloading a second local copy if your loaded project already matches exactly.
 3. Finish edits in Config and the app first. Open **Miniserver**, connect again and choose **Upload program**. Studio compiles the current blueprint including unsaved edits. Choose a new private backup ZIP path. Check the target and pages before confirming. The entire running project will be replaced at the next restart. App and user edits outside the backup can be lost.
 4. Studio saves and verifies the original ZIP, replaces only the program inside a copy, uploads a temporary file and compares the downloaded bytes. It checks for changes again before renaming the file to `/prog/sps_new.zip` and reading it back. A verified upload confirms the staged file only. Schedule a safe restart separately, then check the running project in Config.
@@ -37,6 +47,20 @@ The Windows editor can stage a program for the **next Miniserver restart**. This
 Studio supports a single configured Miniserver with format 285 and a dated backup containing `sps0.LoxCC`. It preserves companion files such as the app catalogue and permissions without regenerating them. Use Config for changes requiring an updated catalogue or access rights. Studio blocks upload on a changed backup, a pending program or detected edits in `/sys/custom`. FTP cannot lock out concurrent writers. If a transfer is interrupted, check the pending file before restarting or retrying. Keep the original ZIP and downloaded project private for recovery.
 
 The tests exercise compilation with a local sample and upload to a loopback FTP simulator. Hardware activation remains unverified.
+
+## Monitor a running Miniserver
+
+**Live** opens a read-only view of your local blueprint. The Miniserver supplies the readings. Studio checks the project serial, but it cannot verify that the running program has the same wiring. Load a recent server copy and review your bindings before interpreting the overlay.
+
+![Live monitor with fictional published states linked manually on RoomLight](docs/live-monitor.png)
+
+1. Load a native project and a blueprint with page instances. Click **Live** and select an instance. Enter a Miniserver host name, HTTPS port (usually 443), user with web access and password. Click **Connect**. If prompted for an email code, enter the code and password and connect again.
+2. The connection uses secure WebSockets (WSS) and Windows certificate validation. For a private certificate or direct IP connection, expand **Certificate** and supply the independently verified SHA-256 fingerprint of the server certificate. This pins the connection to that exact certificate instead of using Windows trust. Live mode requires WSS and does not use FTP.
+3. Search **Published states** by room, control, state or UUID. Hover for the full reading and ID. **+ Watch** keeps a reading visible across instance changes. Zoom with the wheel and drag to pan.
+4. Studio matches exact published connector IDs. Click a pin to inspect its link. To map an unmatched signal or override a match, select a published state and click **Link pin**. This links the source and all destinations on that blueprint signal for this instance. **Reset link** restores automatic matching. Manual links describe your interpretation of the signal.
+5. Green means a nonzero number, blue means zero and a dash means there is no reading. The monitor refreshes with the latest readings every 100 ms, so short pulses can be missed. Disconnecting clears the readings, watch list and manual links. Nothing is written to the blueprint or controller.
+
+The [Miniserver API](https://www.loxone.com/enen/kb/api/) publishes visualization states. Internal timers and logic pins may be unavailable. Live mode displays numeric and text states and cannot force values. The test suite uses a local TLS WebSocket simulator and an offscreen editor with fictional data. Set `LOXONESTUDIO_LIVE_PREVIEW` to an absolute PNG path to regenerate the preview.
 
 ## Manage multiple rooms
 

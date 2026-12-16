@@ -48,6 +48,8 @@ public partial class MainWindow : Window
         Btn(Actions, "Compile", Compile, "112D28", Mint, "\uE768", "Export a new Loxone project");
         Btn(Actions, "Miniserver", Connect, Mint, "25333D", "\uE898",
             "Download the current project or upload a compiled program").Margin = new(10, 0, 0, 0);
+        Btn(Actions, "Live", MonitorLive, Mint, "25333D", "\uE9D9",
+            "Monitor published Miniserver signals without sending control commands").Margin = new(8, 0, 0, 0);
         Btn(ViewTools, "−", () => Surface.Zoom(.84)).FontSize = 16;
         var zoom = Label("", "CCD6E3");
         zoom.Width = 55;
@@ -253,6 +255,21 @@ public partial class MainWindow : Window
     }
 
     private NativeBuild BuildProject() => SubgraphCompiler.Compile(CheckedSource(), doc.Program);
+
+    private string livePort = "443";
+    private string? liveHost, liveUser;
+
+    private void MonitorLive()
+    {
+        Flush();
+        if (original == null && !LoadProject()) return;
+        var source = CheckedSource();
+        var dialog = new LiveWindow(this, source, doc.Program, page, liveHost ?? serverHost, livePort, liveUser ?? serverUser);
+        dialog.ShowDialog();
+        livePort = dialog.Port.Text;
+        liveHost = dialog.Host.Text;
+        liveUser = dialog.User.Text;
+    }
 
     private void Connect()
     {
