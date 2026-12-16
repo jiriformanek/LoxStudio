@@ -21,6 +21,7 @@ internal sealed class InstanceBatch
     internal sealed record Destination(string Title, int Inputs, int Outputs, int Controllers);
     public NativeProject? Source { get; }
     public string Function { get; }
+    public bool Repeating { get; }
     public Subgraph Graph => draft.Functions[Function];
     public List<Row> Rows { get; }
     private SubgraphProgram draft;
@@ -32,6 +33,7 @@ internal sealed class InstanceBatch
     {
         Source = source;
         Function = document.Active;
+        Repeating = document.Program.Repeats(Function);
         draft = SubgraphProgram.Parse(document.Program.ToJson());
         Rows = draft.Instances.Where(c => c.Function == Function).Select(c => new Row(c)).ToList();
         if (source == null) return;
@@ -47,19 +49,41 @@ internal sealed class InstanceBatch
 
     public bool CanBind(Row row) => pages.ContainsKey(row.Call.Page);
 
-    public void Add(IEnumerable<string> names)
+    public PageDiscovery Discovery() => new(Source ?? throw new InvalidDataException("Load a Config project first."),
+        SubgraphProgram.Parse(draft.ToJson()), Function);
+
+    public void Add(IEnumerable<string> names) => Append(names.Select(t => new PageCall(t, Function, [], [])).ToArray());
+
+    public void ImportPages(IEnumerable<PageMatch> selection)
     {
-        var titles = names.ToArray();
-        if (titles.Length == 0) throw new InvalidDataException("Choose at least one page.");
-        var used = draft.Instances.Select(c => c.Page).ToHashSet();
-        foreach (var title in titles)
+        if (Source == null) throw new InvalidDataException("Load a Config project first.");
+        var added = new List<PageCall>();
+        var taken = new HashSet<string>();
+        foreach (var item in selection)
         {
-            if (string.IsNullOrWhiteSpace(title) || !used.Add(title))
-                throw new InvalidDataException($"Page '{title}' is empty or already mapped.");
+            if (item.Call is not { } call || call.Function != Function || !item.Ready)
+                throw new InvalidDataException($"Page {item.Title} is not available for import.");
+            PageDiscovery.CheckOutputs(Source, draft, call);
+            foreach (var output in call.Outputs.Values)
+                if (!taken.Add(output.DeviceId!))
+                    throw new InvalidDataException($"Page {item.Title} shares an output with another selected page.");
+            added.Add(call with { Inputs = new(call.Inputs), Outputs = new(call.Outputs), Args = new(call.Args) });
+        }
+        Append(added.ToArray());
+    }
+
+    private void Append(PageCall[] added)
+    {
+        if (added.Length == 0) throw new InvalidDataException("Choose at least one page.");
+        PageCall.ValidatePages(draft.Instances.Concat(added));
+        foreach (var call in added)
+        {
+            var title = call.Page;
+            if (Repeating && call.Anchor == null)
+                throw new InvalidDataException("Use Find matches to select a native block for each instance.");
             if (Source != null && !pages.ContainsKey(title))
                 throw new InvalidDataException($"Page '{title}' must exist exactly once in Config.");
         }
-        var added = titles.Select(t => new PageCall(t, Function, [], [])).ToArray();
         draft = draft with { Instances = [.. draft.Instances, .. added] };
         foreach (var row in Rows) row.Selected = false;
         Rows.AddRange(added.Select(c => new Row(c) { Selected = true }));
@@ -107,9 +131,7 @@ internal sealed class InstanceBatch
                     : WiringMatcher.Match(Source, draft, row.Call);
                 if (row.Unbound)
                 {
-                    foreach (var (key, binding) in match.Outputs)
-                        if (!Options(row, key, false).Any(o => o.Enabled && o.Option?.Binding == binding))
-                            throw new InvalidDataException($"Output {key} is reserved by another instance.");
+                    PageDiscovery.CheckOutputs(Source, draft, match);
                     foreach (var pair in match.Inputs) row.Call.Inputs.Add(pair.Key, pair.Value);
                     foreach (var pair in match.Outputs) row.Call.Outputs.Add(pair.Key, pair.Value);
                 }
@@ -123,7 +145,7 @@ internal sealed class InstanceBatch
             catch (InvalidDataException ex)
             {
                 row.MatchIssue = ex.Message;
-                reason ??= $"Page {row.Call.Page} — {ex.Message}";
+                reason ??= $"Page {row.Call.DisplayName} — {ex.Message}";
                 skipped++;
             }
         }
@@ -172,7 +194,7 @@ internal sealed class InstanceBatch
         {
             Dictionary<string, JsonElement> args;
             try { args = ReadValues(row); }
-            catch (InvalidDataException ex) { throw new InvalidDataException($"Page {row.Call.Page} / {ex.Message}", ex); }
+            catch (InvalidDataException ex) { throw new InvalidDataException($"Page {row.Call.DisplayName} / {ex.Message}", ex); }
             row.Call.Args.Clear();
             foreach (var pair in args) row.Call.Args.Add(pair.Key, pair.Value);
         }

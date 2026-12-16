@@ -14,13 +14,18 @@ public static class SubgraphCompiler
         var pages = source.Index.Pages.ToLookup(p => p.Title);
         var edits = new Dictionary<string, Action<XElement>>();
         var hardware = new HardwareEdits(source);
-        foreach (var graph in graphs)
+        foreach (var group in graphs.GroupBy(g => g.Instance.Page))
         {
-            var title = graph.Instance.Page;
+            var title = group.Key;
             var matches = pages[title].ToArray();
             if (matches.Length != 1)
                 throw new InvalidDataException($"Page '{title}' must exist exactly once.");
-            edits.Add(matches[0].Id, hardware.Prepare(matches[0].Id, graph));
+            string id = matches[0].Id;
+            // Rewrite each page once. Distinct calls must own disjoint native objects.
+            var claimed = new HashSet<XElement>();
+            var actions = group.Select(graph => hardware.Prepare(id, WiredRoutes.Resolve(source, id, graph),
+                claimed: claimed)).ToArray();
+            edits.Add(id, page => { foreach (var apply in actions) apply(page); });
         }
         return new(source.RewritePages(edits, hardware.Connectors), graphs);
     }
@@ -28,15 +33,20 @@ public static class SubgraphCompiler
     public static IReadOnlyList<PageGraph> Preview(SubgraphProgram program)
     {
         if (program.Instances.Count == 0) throw new InvalidDataException("Specify at least one page instance.");
-        var seen = new HashSet<string>();
+        PageCall.ValidatePages(program.Instances);
         var pages = new List<PageGraph>();
         var builder = new Builder(program);
         foreach (var call in program.Instances)
         {
-            if (string.IsNullOrWhiteSpace(call.Page) || !seen.Add(call.Page))
-                throw new InvalidDataException($"Invalid or duplicate page '{call.Page}'.");
-            try { pages.Add(builder.Expand(call)); }
-            catch (InvalidDataException ex) { throw new InvalidDataException($"Page {call.Page}: {ex.Message}", ex); }
+            try
+            {
+                var graph = builder.Expand(call);
+                var repeat = WiredRoutes.RepeatedBlock(graph);
+                if ((repeat == null) != (call.Anchor == null))
+                    throw new InvalidDataException("Repeat requires a matched native block. Use Find matches.");
+                pages.Add(graph);
+            }
+            catch (InvalidDataException ex) { throw new InvalidDataException($"Page {call.DisplayName}: {ex.Message}", ex); }
         }
         return pages;
     }
@@ -44,7 +54,7 @@ public static class SubgraphCompiler
     // Trace only during import. Each forwarded argument keeps the name of its
     // top-level parameter. Constants and nested defaults have no such source.
     internal static PageGraph TraceParameters(SubgraphProgram program, PageCall call,
-        Dictionary<(string Path, string Setting), string> origins) =>
+        Dictionary<(string Path, string Setting), string>? origins) =>
         new Builder(program, origins).Expand(call);
 
     private sealed class Builder(SubgraphProgram program,
@@ -119,6 +129,11 @@ public static class SubgraphCompiler
                 }
 
                 var spec = Primitive.Get(node.Native!);
+                if (node.Adopt is { Repeat: true, Wired: false })
+                    throw new InvalidDataException($"Repeat requires wired matching at {child}.");
+                if (node.Adopt is { Wired: true } selector &&
+                    (selector.Id != null || selector.Title != null || selector.Remanent != null))
+                    throw new InvalidDataException($"Wired matching cannot be combined with another selector at {child}.");
                 if (node.Label != null && (string.IsNullOrWhiteSpace(node.Label) || node.Label.Any(char.IsControl)))
                     throw new InvalidDataException($"Invalid label at {child}.");
                 if (node.Adopt?.Remanent != null && !spec.Keys.Contains("Remanence"))

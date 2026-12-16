@@ -96,7 +96,9 @@ public partial class MainWindow
     private void HardwareFields(PageCall call)
     {
         var source = original!;
-        Btn(Inspector, "Choose Config page", ChoosePage, Mint, "26333C", "\uE7C3").Margin = new(0, 7, 0, 0);
+        if (call.Anchor == null)
+            Btn(Inspector, "Choose Config page", ChoosePage, Mint, "26333C", "\uE7C3").Margin = new(0, 7, 0, 0);
+        else Explain("Matched block   ·   " + call.Anchor.Name);
         Heading(Inspector, "Hardware bindings");
         if (source.Index.Pages.Count(p => p.Title == call.Page) != 1)
         {

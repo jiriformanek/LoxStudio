@@ -1,0 +1,29 @@
+{
+  "functions": {
+    "StoredSwitch": {
+      "inputs": { "turnOn": "Boolean", "turnOff": "Boolean" },
+      "outputs": {},
+      "parameters": {
+        "remember": { "type": "Boolean", "default": false }
+      },
+      "nodes": {
+        "switch": {
+          "native": "PushButton2",
+          "adopt": { "wired": true, "repeat": true },
+          "args": { "Remanence": "$remember" }
+        },
+        "state": { "native": "Memory", "adopt": { "wired": true } }
+      },
+      "wires": [
+        { "from": "in.turnOn", "to": "switch.in.InputTriggerOn" },
+        { "from": "in.turnOff", "to": "switch.in.InputTriggerOff" },
+        { "from": "switch.out.Q", "to": "state.in.Input" }
+      ],
+      "layout": {
+        "in": { "x": 0, "y": 45 }, "switch": { "x": 245, "y": 45 },
+        "state": { "x": 600, "y": 45 }, "out": { "x": 935, "y": 45 }
+      }
+    }
+  },
+  "instances": []
+}

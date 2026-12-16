@@ -24,7 +24,7 @@ internal static class Palette
 
 internal sealed class BlueprintCanvas : FrameworkElement
 {
-    private sealed record Pin(string Path, bool Source, Point At, string Label);
+    private sealed record Pin(string Path, bool Source, Point At, string Label, double LabelWidth);
     private sealed record Card(string Id, Rect Box, string Name, string Type, string Color, Pin[] Pins, string[] Args);
     private readonly List<Card> cards = [];
     private readonly Dictionary<string, Pin> pins = [];
@@ -74,16 +74,20 @@ internal sealed class BlueprintCanvas : FrameworkElement
             var a = left.ToArray();
             var b = right.ToArray();
             var pos = graph.Layout?.GetValueOrDefault(id) ?? initial;
-            double width = id is "in" or "out" ? 156 : 224;
+            double width = id is "in" or "out" ? 156 : type is "AutoJalousie" or "CentralShade" ? 256 : 224;
             int rows = Math.Max(1, Math.Max(a.Length, b.Length));
             var box = new Rect(pos.X, pos.Y, width, 59 + 29 * rows + (args.Length > 0 ? 13 + 22 * args.Length : 0));
             var ports = new List<Pin>();
+            double rightWidth = b.Any(label => label.Length > 6) ? 96 : 56;
             void Side(string[] names, bool source)
             {
                 for (int i = 0; i < names.Length; i++)
                 {
                     var path = id + (id is "in" or "out" ? "." : source ? ".out." : ".in.") + names[i];
-                    var pin = new Pin(path, source, new(source ? box.Right : box.Left, box.Top + 64 + 29 * i), names[i]);
+                    double labelWidth = i >= Math.Min(a.Length, b.Length) ? width - 32 :
+                        source ? rightWidth : width - rightWidth - 37;
+                    var pin = new Pin(path, source, new(source ? box.Right : box.Left, box.Top + 64 + 29 * i),
+                        names[i], labelWidth);
                     ports.Add(pin);
                     pins[path] = pin;
                 }
@@ -110,7 +114,8 @@ internal sealed class BlueprintCanvas : FrameworkElement
                 var block = Primitive.Get(type).Block;
                 string color = type switch
                 {
-                    "LightController2" => "FFBE62", "Monoflop" or "OnPulseDelay" => "75AEFF", _ => "C99AFF"
+                    "LightController2" or "CentralShade" or "AutoJalousie" => "FFBE62",
+                    "Monoflop" or "OnPulseDelay" or "LongClick" or "MultiClick" => "75AEFF", _ => "C99AFF"
                 };
                 Add(key, node.Label ?? key, type, color, Names(block.Inputs), Names(block.Outputs), initial, args);
             }
@@ -237,7 +242,7 @@ internal sealed class BlueprintCanvas : FrameworkElement
                 bool hot = hover == pin.Path || pending == pin;
                 dc.DrawEllipse(Ink(hot || linked.Contains(pin.Path) ? "61E5C8" : "19202B"),
                     new(Ink(hot ? "FFFFFF" : "70EAD0"), 2), pin.At, hot ? 8 : 6, hot ? 8 : 6);
-                double width = card.Id is "in" or "out" ? w - 32 : pin.Source ? 50 : w - 80;
+                double width = pin.LabelWidth;
                 Text(pin.Label, pin.Source ? r.Right - 16 - width : x + 16, pin.At.Y - 10,
                     "E5EAF3", 15, regular, width, pin.Source);
             }

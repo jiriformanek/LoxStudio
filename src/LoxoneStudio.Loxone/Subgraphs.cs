@@ -9,6 +9,23 @@ public sealed record SubgraphProgram(Dictionary<string, Subgraph> Functions, IRe
     public static SubgraphProgram Load(string path) => Parse(File.ReadAllBytes(path));
     public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, Options);
 
+    internal bool Repeats(string name)
+    {
+        var seen = new HashSet<string>();
+        var pending = new Stack<string>();
+        pending.Push(name);
+        while (pending.TryPop(out var next))
+        {
+            if (!seen.Add(next) || !Functions.TryGetValue(next, out var graph)) continue;
+            foreach (var node in graph.Nodes.Values)
+            {
+                if (node.Adopt?.Repeat == true) return true;
+                if (node.Call != null) pending.Push(node.Call);
+            }
+        }
+        return false;
+    }
+
     public static SubgraphProgram Parse(ReadOnlySpan<byte> json)
     {
         if (json.StartsWith(System.Text.Encoding.UTF8.Preamble)) json = json[3..];
@@ -44,7 +61,9 @@ public sealed record Subgraph(Dictionary<string, SignalKind> Inputs, Dictionary<
 public sealed record NodePosition(double X, double Y);
 public sealed record Parameter(SignalKind Type,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] JsonElement Default = default);
-public sealed record Selection(bool? Remanent = null, string? Title = null, string? Id = null);
+public sealed record Selection(bool? Remanent = null, string? Title = null, string? Id = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Wired = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Repeat = false);
 public sealed record Node(string? Native = null, string? Call = null, string? Label = null, Selection? Adopt = null)
 {
     public Dictionary<string, JsonElement> Args { get; init; } = [];
@@ -52,10 +71,30 @@ public sealed record Node(string? Native = null, string? Call = null, string? La
 
 // Id identifies a reference on a page. DeviceId explicitly selects its hardware endpoint.
 public sealed record Binding(string Type, string Pin, string? Id = null, string? DeviceId = null);
+public sealed record InstanceAnchor(string Id, string Name);
 public sealed record PageCall(string Page, string Function, Dictionary<string, Binding> Inputs,
     Dictionary<string, Binding> Outputs)
 {
     public Dictionary<string, JsonElement> Args { get; init; } = [];
+    public InstanceAnchor? Anchor { get; init; }
+    [JsonIgnore] public string DisplayName => Anchor == null ? Page : $"{Page} · {Anchor.Name}";
+
+    internal static void ValidatePages(IEnumerable<PageCall> calls)
+    {
+        foreach (var group in calls.GroupBy(c => c.Page))
+        {
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool repeatedPage = group.Count() > 1;
+            foreach (var call in group)
+            {
+                if (string.IsNullOrWhiteSpace(call.Page) || repeatedPage && call.Anchor == null)
+                    throw new InvalidDataException($"Invalid or duplicate page '{call.Page}'. Repeated calls need distinct native anchors.");
+                if (call.Anchor is { } anchor && (string.IsNullOrWhiteSpace(anchor.Id) ||
+                    string.IsNullOrWhiteSpace(anchor.Name) || !ids.Add(anchor.Id)))
+                    throw new InvalidDataException($"Page '{call.Page}' contains an invalid or duplicate native anchor.");
+            }
+        }
+    }
 }
 
 public sealed record NativeNode(string Path, string NativeType, string? Label, Selection? Adopt,
@@ -71,6 +110,20 @@ internal sealed record Primitive(NativeBlock Block, string[] RequiredInputs, str
     private static Field Port(string name) => new(name, Bit);
     private static Primitive Gate(string type, params string[] inputs) =>
         new(new(type, inputs.Select(Port).ToArray(), [Port("Q")]), inputs, [.. inputs, "Q"], []);
+
+    private static Primitive Click(string type)
+    {
+        string[] timing = type == "LongClick" ? ["Max", "Remanence"] : ["Remanence", "Max"];
+        return new(new(type, [Port("InputTrigger"), Port("Reset")], [Port("Q1"), Port("Q2"), Port("Q3"), Port("Q4")]),
+            ["InputTrigger"], ["InputTrigger", "Reset", .. timing, "Time", "V1", "V2", "V3", "V4", "Q1", "Q2", "Q3", "Q4", "AQ"],
+            new() { ["Max"] = new(SignalKind.Duration), ["Time"] = new(SignalKind.Duration) });
+    }
+
+    // Own just the two button triggers. The controller's automation, safety,
+    // limits and installation-specific calibration belong to the Config page.
+    private static Primitive Shade(string type, params string[] outputs) =>
+        new(new(type, [Port("InputTriggerUp"), Port("InputTriggerDown")], outputs.Select(Port).ToArray()),
+            ["InputTriggerUp", "InputTriggerDown"], ["InputTriggerUp", "InputTriggerDown", .. outputs], [], Imported: true);
 
     private static Primitive Timer(bool delay)
     {
@@ -88,6 +141,14 @@ internal sealed record Primitive(NativeBlock Block, string[] RequiredInputs, str
     {
         Gate("And", "I1", "I2"), Gate("Or", "I1", "I2"), Gate("Not", "I"),
         Timer(false), Timer(true),
+        Click("LongClick"), Click("MultiClick"),
+        new Primitive(new("PushButton2", [Port("InputTriggerOn"), Port("InputTriggerOff"), Port("Reset"), Port("InputDisable")],
+            [Port("Q")]), ["InputTriggerOn", "InputTriggerOff"],
+            ["InputTriggerOn", "InputTriggerOff", "Reset", "InputDisable", "Remanence", "Q"], [], Imported: true),
+        new Primitive(new("Memory", [Port("Input")], [Port("Q")]), ["Input"], ["Input", "Q"], [], Imported: true),
+        new Primitive(new("RSFlipFlop", [Port("InputS"), Port("InputTrigger"), Port("InputR")], [Port("Q")]),
+            [], ["InputS", "InputTrigger", "InputR", "Remanence", "Q"], []),
+        Shade("AutoJalousie", "OutputUp", "OutputDown"), Shade("CentralShade", "OutOpen", "OutClose"),
         new Primitive(new("LightController2", [Port("I1"), Port("Reset")], [Port("AQ1")]),
             ["I1"], ["I1", "Reset", "AQ1"], [], Imported: true)
     }.ToDictionary(p => p.Block.Name);

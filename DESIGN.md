@@ -17,7 +17,9 @@ Users build their own functions from native primitives, wrappers and other funct
 
 ## Editor and export
 
-The dark WPF editor draws nodes and wires on a pannable canvas. It edits the same subgraph program consumed by the CLI. The optional per-function `layout` maps node keys, including `in` and `out`, to logical canvas positions. These positions have no effect on native layout or execution. The editor keeps undo snapshots in memory and writes JSON through a temporary file. The compiler currently maps one top-level call to each native page. More flexible graph-to-page mapping remains a goal.
+The dark WPF editor draws nodes and wires on a pannable canvas. It edits the same subgraph program consumed by the CLI. The optional per-function `layout` maps node keys, including `in` and `out`, to logical canvas positions. These positions have no effect on native layout or execution. The editor keeps undo snapshots in memory and writes JSON through a temporary file.
+
+Ordinary calls occupy a whole Config page. Repeated calls identify their anchor block by native ID and match their neighbors through wiring. The compiler expands each call separately, checks for overlapping native objects and writes each page once. Generated IDs include the anchor ID for repeated calls. Non-repeated calls keep their existing IDs.
 
 ## Subgraph compilation
 

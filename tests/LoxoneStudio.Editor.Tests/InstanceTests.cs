@@ -110,6 +110,66 @@ public class InstanceTests
     }
 
     [Fact]
+    public void DiscoveryFindsTheExampleAndLeavesOtherRoomsUntouched()
+    {
+        var program = Example().Program;
+        var sample = Environment.GetEnvironmentVariable("LOXONESTUDIO_SAMPLE");
+        var source = string.IsNullOrEmpty(sample) ? DiscoveryProject(program) : NativeProject.Load(sample);
+        var doc = new BlueprintDocument(program with { Instances = [] });
+        var batch = new InstanceBatch(doc, source);
+        var scan = batch.Discovery();
+        Assert.Throws<OperationCanceledException>(() => scan.Scan(new CancellationToken(true)));
+        var results = scan.Scan();
+        Assert.Equal(source.Index.Pages.Select(p => p.Title).Distinct().Count(), results.Length);
+        Assert.Equal(2, results.Count(r => r.Ready));
+        var rooms = results.Where(r => r.Title is "103" or "202").ToArray();
+        Assert.Equal(2, rooms.Length);
+        Assert.All(rooms, r => Assert.True(r.Ready));
+        Assert.Contains("600 s", rooms[0].Detail);
+        Assert.Contains("300 s", rooms[1].Detail);
+        var other = results.First(r => r.State == MatchState.Review);
+        Assert.False(other.Ready);
+        Assert.Throws<InvalidDataException>(() => batch.ImportPages([rooms[0], other]));
+        Assert.Empty(batch.Rows);
+        batch.ImportPages(rooms);
+        Assert.All(batch.Rows, r => Assert.True(r.Selected));
+        Assert.Empty(doc.Program.Instances);
+        var next = batch.Discovery().Scan();
+        Assert.Equal(2, next.Count(r => r.State == MatchState.Mapped));
+        Assert.Throws<InvalidDataException>(() => batch.ImportPages(rooms));
+        Assert.Equal(2, batch.Rows.Count);
+        doc.Change(() => doc.ReplaceInstances(batch.Prepare()));
+        var expected = SubgraphCompiler.Compile(source, program).Project.ToBytes();
+        var actual = SubgraphCompiler.Compile(source, doc.Program).Project.ToBytes();
+        Assert.True(expected.AsSpan().SequenceEqual(actual));
+        doc.History(false);
+        Assert.Empty(doc.Program.Instances);
+    }
+
+    [Fact]
+    public void DiscoveryRefusesSharedOutputsAndRechecksReservationsBeforeAddingRows()
+    {
+        var program = Example().Program;
+        var source = DiscoveryProject(program, shared: true);
+        var doc = new BlueprintDocument(program with { Instances = [] });
+        var batch = new InstanceBatch(doc, source);
+        var matches = batch.Discovery().Scan().Where(m => m.Title is "103" or "202").ToArray();
+        Assert.Equal(2, matches.Length);
+        Assert.All(matches, m =>
+        {
+            Assert.Equal(MatchState.Review, m.State);
+            Assert.Contains("same output", m.Detail);
+        });
+        batch.Add(["103"]);
+        var offer = Assert.Single(batch.Discovery().Scan(), m => m.Ready);
+        Assert.Equal("202", offer.Title);
+        Assert.Equal(1, batch.MatchSelected(importSettings: true).Matched);
+        Assert.Throws<InvalidDataException>(() => batch.ImportPages([offer]));
+        Assert.Single(batch.Rows);
+        Assert.DoesNotContain(batch.Discovery().Scan(), m => m.Ready);
+    }
+
+    [Fact]
     public void WiringMatchUsesVirtualConnectionsAndSkipsPartialRows()
     {
         var source = NativeProject.Parse("""
@@ -134,6 +194,9 @@ public class InstanceTests
             [new("in.trigger", "gate.in.I"), new("gate.out.Q", "out.result")]);
         var doc = new BlueprintDocument(new(new() { ["Invert"] = graph }, []));
         var batch = new InstanceBatch(doc, source);
+        var proposed = Assert.Single(batch.Discovery().Scan());
+        Assert.True(proposed.Ready);
+        Assert.Contains("VirtualOutCmd", proposed.Detail);
         batch.Add(["A"]);
         var row = Assert.Single(batch.Rows);
         Assert.Equal(1, batch.MatchSelected().Matched);
@@ -212,5 +275,125 @@ public class InstanceTests
         Assert.Equal("600", batch.Rows[0].Values["timeout"]);
         Assert.Throws<InvalidDataException>(table.CheckAll);
         Assert.Equal(3, doc.Program.Instances.Count);
+        RenderDiscovery();
+        RenderShadeButtons();
+        StoredSwitchTests.Render();
+    }
+
+    private static void RenderShadeButtons()
+    {
+        var doc = new BlueprintDocument(SubgraphProgram.Load(Path.Combine(AppContext.BaseDirectory, "shading.json")));
+        var canvas = new BlueprintCanvas();
+        var size = new Size(1220, 690);
+        foreach (var name in doc.Program.Functions.Keys)
+        {
+            doc.Active = name;
+            canvas.Refresh(doc);
+            canvas.Measure(size);
+            canvas.Arrange(new Rect(size));
+            canvas.Fit();
+            canvas.UpdateLayout();
+            if (name != "ShadeButtons" ||
+                Environment.GetEnvironmentVariable("LOXONESTUDIO_SHADING_PREVIEW") is not { Length: > 0 } path) continue;
+            var bitmap = new RenderTargetBitmap(1830, 1035, 144, 144, PixelFormats.Pbgra32);
+            bitmap.Render(canvas);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var stream = File.Open(path, FileMode.Create, FileAccess.Write);
+            encoder.Save(stream);
+        }
+    }
+
+    private static NativeProject DiscoveryProject(SubgraphProgram program, bool shared = false)
+    {
+        var xml = new StringBuilder("<ControlList Version='285'><C Type='Document' U='root'>");
+        foreach (var call in program.Instances)
+        {
+            string n = call.Page;
+            bool first = n == "103";
+            var b = call.Inputs["button"];
+            var m = call.Inputs["motion"];
+            xml.Append($"""
+                <C Type="{b.Type}" U="b{n}" Title="{(first ? "Entry switch" : "Desk switch")}"><Co K="Q" U="bs{n}"/></C>
+                <C Type="{m.Type}" U="m{n}" Title="{(first ? "Ceiling sensor" : "Hall activity")}"><Co K="Q" U="ms{n}"/></C>
+                <C Type="Actor" U="l{n}" Title="{(first ? "Entry light" : "Desk lamp")}"/>
+                <C Type="Page" Title="{n}" U="p{n}">
+                  <C Type="InputRef" U="rb{n}" Ref="b{n}">
+                    <Co K="AI" U="bi{n}"><In Input="bs{n}"/></Co><Co K="{b.Pin}" U="pb{n}"/>
+                  </C>
+                  <C Type="InputRef" U="rm{n}" Ref="m{n}">
+                    <Co K="AI" U="mi{n}"><In Input="ms{n}"/></Co><Co K="{m.Pin}" U="pm{n}"/>
+                  </C>
+                  <C Type="OutputRef" U="rl{n}" Ref="l{(shared ? "103" : n)}"><Co K="AI" U="pl{n}"/></C>
+                  <C Type="LightController2" U="light{n}">
+                    <Co K="I1" U="on{n}"/><Co K="Reset" U="reset{n}"/><Co K="AQ1" U="lamp{n}"/>
+                  </C>
+                </C>
+                """);
+        }
+        xml.Append("""
+            <C Type="Page" Title="203" U="three"><C Type="LightController2" U="lc"/></C>
+            <C Type="Page" Title="204" U="four"/>
+            <C Type="Page" Title="Heating" U="heat"/>
+            </C></ControlList>
+            """);
+        return SubgraphCompiler.Compile(NativeProject.Parse(Encoding.UTF8.GetBytes(xml.ToString())), program).Project;
+    }
+
+    private static void RenderDiscovery()
+    {
+        var program = Example().Program;
+        var source = DiscoveryProject(program);
+        var doc = new BlueprintDocument(program with { Instances = [] });
+        var batch = new InstanceBatch(doc, source);
+        batch.Add(["204"]);
+        var scan = batch.Discovery();
+        var matches = scan.Scan();
+        var dialog = new FindPages(null, scan);
+        dialog.ShowResults(matches);
+        var content = (Grid)dialog.Content;
+        dialog.Content = null;
+        var root = new Border { Background = dialog.Background, Child = content, UseLayoutRounding = true };
+        TextElement.SetForeground(root, dialog.Foreground);
+        TextElement.SetFontFamily(root, dialog.FontFamily);
+        var size = new Size(960, 602);
+        void Layout()
+        {
+            root.Measure(size);
+            root.Arrange(new Rect(size));
+            root.UpdateLayout();
+        }
+        Layout();
+        Assert.Equal(5, dialog.Pages.Items.Count);
+        Assert.False(dialog.Import.IsEnabled);
+        Assert.Equal(2, matches.Count(m => m.Ready));
+        dialog.SelectReady.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Layout();
+        Assert.Equal(2, dialog.Selection.Length);
+        Assert.True(dialog.Import.IsEnabled);
+        if (Environment.GetEnvironmentVariable("LOXONESTUDIO_DISCOVERY_PREVIEW") is { Length: > 0 } path)
+        {
+            var bitmap = new RenderTargetBitmap(1440, 903, 144, 144, PixelFormats.Pbgra32);
+            bitmap.Render(root);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var stream = File.Open(path, FileMode.Create, FileAccess.Write);
+            encoder.Save(stream);
+        }
+        dialog.Search.Text = "desk lamp";
+        Assert.Single(dialog.Pages.Items.Cast<PageMatch>());
+        Assert.Contains("1 selected outside", dialog.Hint.Text);
+        dialog.SelectReady.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal("103", Assert.Single(dialog.Selection).Title);
+        dialog.Search.Text = "";
+        var review = dialog.Filters.Children.Cast<Button>().Single(b => b.Tag is MatchState.Review);
+        review.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal("203", Assert.Single(dialog.Pages.Items.Cast<PageMatch>()).Title);
+        Assert.False(dialog.SelectReady.IsEnabled);
+        Assert.Contains("Monoflop", dialog.Detail.Text);
+        Assert.Single(batch.Rows);
+        batch.ImportPages(dialog.Selection);
+        Assert.Equal("103", Assert.Single(batch.Rows, r => r.Selected).Call.Page);
+        Assert.Empty(doc.Program.Instances);
     }
 }

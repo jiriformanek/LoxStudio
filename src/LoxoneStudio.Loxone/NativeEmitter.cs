@@ -8,11 +8,12 @@ namespace LoxoneStudio.Loxone;
 internal static class NativeEmitter
 {
     internal static void Emit(XElement page, ProjectIndex index, PageGraph graph, HashSet<string> changed,
-        Action<NativeNode, string, XElement>? readSetting = null)
+        Action<NativeNode, string, XElement>? readSetting = null, HashSet<XElement>? claimed = null,
+        Action<string, string>? observeSource = null)
     {
         var call = graph.Instance;
         var objects = page.Elements("C").ToLookup(o => Attribute(o, "Type"));
-        var claimed = new HashSet<XElement>();
+        claimed ??= [];
         var sources = new Dictionary<string, XElement>();
         var targets = new Dictionary<string, XElement>();
         var gates = new List<XElement>();
@@ -49,7 +50,7 @@ internal static class NativeEmitter
         {
             var spec = Primitive.Get(block.NativeType);
             var title = $"{block.Label ?? block.Path[5..]} {call.Page}";
-            string Id(string key) => StableId(Attribute(page, "U"), block.Path, key);
+            string Id(string key) => StableId(Attribute(page, "U"), block.Path, key, call.Anchor);
             XElement? prior = null;
             if (block.Adopt is not ({ Id: not null } or { Title: not null }) &&
                 byId.TryGetValue(Id("block"), out var stable))
@@ -78,9 +79,11 @@ internal static class NativeEmitter
                 throw new InvalidDataException($"Missing selected block {block.Path} on {call.Page}.");
 
             var node = prior ?? Create(spec, Id, position);
+            if (block.NativeType == "Memory" && (string?)node.Attribute("Tp") != "0")
+                throw new InvalidDataException("Only a digital Memory block can store a Boolean signal.");
             position++;
             foreach (var key in spec.Keys) _ = Pin(node, key);
-            if (!spec.Imported || block.Label != null) node.SetAttributeValue("Title", title);
+            if (block.Label != null || !spec.Imported && block.Adopt?.Wired != true) node.SetAttributeValue("Title", title);
             foreach (var (key, value) in block.Settings)
             {
                 var pin = Pin(node, key);
@@ -102,6 +105,10 @@ internal static class NativeEmitter
                 else targets.Add(name, pin);
             }
         }
+
+        if (observeSource != null)
+            foreach (var (path, pin) in sources)
+                observeSource(path, Attribute(pin, "U"));
 
         var incoming = targets.Values.Distinct().ToDictionary(p => p, _ => new List<string>());
         foreach (var wire in graph.Wires)
@@ -160,14 +167,23 @@ internal static class NativeEmitter
     private static XElement Create(Primitive spec, Func<string, string> id, int position)
     {
         int x = 2880 + (position % 5) * 2112, y = 8640 + (position / 5) * 1344;
-        int height = spec.Block.Name switch { "Not" => 504, "OnPulseDelay" => 888, _ => 696 };
+        int height = spec.Block.Name switch
+        {
+            "Not" => 504, "OnPulseDelay" or "RSFlipFlop" or "MultiClick" => 888,
+            "LongClick" => 1272, _ => 696
+        };
         var node = new XElement("C", new XAttribute("Type", spec.Block.Name),
             new XAttribute("V", 179), new XAttribute("U", id("block")),
             new XAttribute("Px", x), new XAttribute("Py", y), new XAttribute("Px2", x + 1344),
             new XAttribute("Py2", y + height), new XAttribute("Cl", "141,255,112"),
             new XAttribute("Nio", spec.Keys.Length), new XAttribute("WF", 16384));
+        if (spec.Block.Name == "MultiClick") node.Attribute("WF")!.Remove();
         foreach (var key in spec.Keys)
-            node.Add(new XElement("Co", new XAttribute("K", key), new XAttribute("U", id(key))));
+        {
+            var pin = new XElement("Co", new XAttribute("K", key), new XAttribute("U", id(key)));
+            if (key is "V1" or "V2" or "V3" or "V4") pin.SetAttributeValue("Def", key[1..]);
+            node.Add(pin);
+        }
         return node;
     }
 
@@ -183,8 +199,9 @@ internal static class NativeEmitter
     private static string Attribute(XElement node, string key) => (string?)node.Attribute(key)
         ?? throw new InvalidDataException($"Missing {key} on {node.Name}.");
 
-    internal static string StableId(string page, string path, string key)
+    internal static string StableId(string page, string path, string key, InstanceAnchor? anchor = null)
     {
+        if (anchor != null) path = $"anchor/{anchor.Id}/{path}";
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"LoxoneStudio/{page}/{path}/{key}"));
         string hex = Convert.ToHexStringLower(hash);
         return $"{hex[..8]}-{hex[8..12]}-{hex[12..16]}-ffff{hex[16..28]}";

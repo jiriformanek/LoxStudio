@@ -144,7 +144,7 @@ public partial class MiniserverDialog : Window
             FileName = current.Name, Filter = "Miniserver backup (*.zip)|*.zip", OverwritePrompt = false };
         if (dialog.ShowDialog(this) != true) return;
         if (File.Exists(dialog.FileName)) { Say("Choose a new backup file.", "FF929C"); return; }
-        var pages = string.Join(", ", program.Instances.Select(i => i.Page));
+        var pages = string.Join(", ", program.Instances.Select(i => i.Page).Distinct());
         if (MessageBox.Show(this,
             $"Stage the compiled program on {address}:{Port.Text} (serial {current.Serial})?\n\n" +
             $"Blueprint pages: {pages}\nBackup: {dialog.FileName}\n\n" +

@@ -10,7 +10,7 @@ internal sealed class HardwareEdits(NativeProject source)
     private readonly HashSet<string> outputs = [];
 
     public Action<XElement> Prepare(string pageId, PageGraph graph,
-        Action<NativeNode, string, XElement>? readSetting = null)
+        Action<NativeNode, string, XElement>? readSetting = null, HashSet<XElement>? claimed = null)
     {
         var call = graph.Instance;
         var edits = new List<Action<XElement>>();
@@ -24,7 +24,7 @@ internal sealed class HardwareEdits(NativeProject source)
         return page =>
         {
             foreach (var edit in edits) edit(page);
-            NativeEmitter.Emit(page, source.Index, graph, changed, readSetting);
+            NativeEmitter.Emit(page, source.Index, graph, changed, readSetting, claimed);
         };
 
         void Plan(string name, Binding binding, bool input)
@@ -44,7 +44,7 @@ internal sealed class HardwareEdits(NativeProject source)
                 throw new InvalidDataException($"{location}: unsupported native reference. Configure it in Config.");
 
             string kind = input ? "InputRef" : "OutputRef";
-            string Id(string key) => NativeEmitter.StableId(pageId, $"binding.{kind}.{name}", key);
+            string Id(string key) => NativeEmitter.StableId(pageId, $"binding.{kind}.{name}", key, call.Anchor);
             string refId = slot?.Id ?? Id("reference");
             if (slot == null && source.Index.Objects.ContainsKey(refId))
                 throw new InvalidDataException($"{location}: generated reference already exists. Rebind the page.");

@@ -126,9 +126,8 @@ internal sealed class BlueprintDocument
         if (index >= 0) pages.RemoveAt(index);
         if (page != null)
         {
-            if (string.IsNullOrWhiteSpace(page.Page) || pages.Any(p => p.Page == page.Page))
-                throw new InvalidDataException("Specify a unique page title.");
             pages.Insert(index < 0 ? pages.Count : index, page);
+            PageCall.ValidatePages(pages);
         }
         Program = Program with { Instances = pages };
     }

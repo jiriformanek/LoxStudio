@@ -10,5 +10,7 @@
     <InternalsVisibleTo Include="LoxoneStudio.Editor.Tests" />
     <ProjectReference Include="../LoxoneStudio.Loxone/LoxoneStudio.Loxone.csproj" />
     <Content Include="../../examples/lighting.json" Link="lighting.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../examples/shading.json" Link="shading.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../examples/stored-switch.json" Link="stored-switch.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

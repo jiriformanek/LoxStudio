@@ -1,0 +1,127 @@
+{
+  "functions": {
+    "RoomShade": {
+      "inputs": { "up": "Boolean", "down": "Boolean", "reset": "Boolean" },
+      "outputs": { "raise": "Boolean", "lower": "Boolean" },
+      "parameters": {
+        "hold": { "type": "Duration", "default": 0.25 },
+        "clickWindow": { "type": "Duration", "default": 0.5 },
+        "delay": { "type": "Duration", "default": 1 },
+        "activeTime": { "type": "Duration", "default": 10 }
+      },
+      "nodes": {
+        "buttons": {
+          "call": "ShadeButtons",
+          "args": { "hold": "$hold", "clickWindow": "$clickWindow", "delay": "$delay", "activeTime": "$activeTime" }
+        },
+        "blind": { "native": "AutoJalousie", "adopt": { "wired": true } }
+      },
+      "wires": [
+        { "from": "in.up", "to": "buttons.in.up" },
+        { "from": "in.down", "to": "buttons.in.down" },
+        { "from": "in.reset", "to": "buttons.in.reset" },
+        { "from": "buttons.out.stepUp", "to": "blind.in.InputTriggerUp" },
+        { "from": "buttons.out.stepDown", "to": "blind.in.InputTriggerDown" },
+        { "from": "blind.out.OutputUp", "to": "out.raise" },
+        { "from": "blind.out.OutputDown", "to": "out.lower" }
+      ],
+      "layout": {
+        "in": { "x": 0, "y": 0 }, "buttons": { "x": 238, "y": 0 },
+        "blind": { "x": 565, "y": 0 }, "out": { "x": 871, "y": 0 }
+      }
+    },
+    "GroupShade": {
+      "inputs": { "up": "Boolean", "down": "Boolean", "reset": "Boolean" },
+      "outputs": {},
+      "parameters": {
+        "hold": { "type": "Duration", "default": 0.25 },
+        "clickWindow": { "type": "Duration", "default": 0.5 },
+        "delay": { "type": "Duration", "default": 1 },
+        "activeTime": { "type": "Duration", "default": 10 }
+      },
+      "nodes": {
+        "buttons": {
+          "call": "ShadeButtons",
+          "args": { "hold": "$hold", "clickWindow": "$clickWindow", "delay": "$delay", "activeTime": "$activeTime" }
+        },
+        "group": { "native": "CentralShade", "adopt": { "wired": true } }
+      },
+      "wires": [
+        { "from": "in.up", "to": "buttons.in.up" },
+        { "from": "in.down", "to": "buttons.in.down" },
+        { "from": "in.reset", "to": "buttons.in.reset" },
+        { "from": "buttons.out.stepUp", "to": "group.in.InputTriggerUp" },
+        { "from": "buttons.out.stepDown", "to": "group.in.InputTriggerDown" }
+      ],
+      "layout": {
+        "in": { "x": 0, "y": 0 }, "buttons": { "x": 238, "y": 0 },
+        "group": { "x": 565, "y": 0 }, "out": { "x": 871, "y": 0 }
+      }
+    },
+    "ShadeButtons": {
+      "inputs": { "up": "Boolean", "down": "Boolean", "reset": "Boolean" },
+      "outputs": { "stepUp": "Boolean", "stepDown": "Boolean", "latched": "Boolean", "delayedPulse": "Boolean" },
+      "parameters": {
+        "hold": { "type": "Duration" },
+        "clickWindow": { "type": "Duration" },
+        "delay": { "type": "Duration" },
+        "activeTime": { "type": "Duration" }
+      },
+      "nodes": {
+        "upKey": { "call": "ShadeButton", "args": { "hold": "$hold", "window": "$clickWindow" } },
+        "downKey": { "call": "ShadeButton", "args": { "hold": "$hold", "window": "$clickWindow" } },
+        "latch": { "native": "RSFlipFlop", "adopt": { "wired": true } },
+        "timer": {
+          "native": "OnPulseDelay", "adopt": { "wired": true },
+          "args": { "Delay": "$delay", "Time": "$activeTime" }
+        }
+      },
+      "wires": [
+        { "from": "in.up", "to": "upKey.in.button" },
+        { "from": "in.down", "to": "downKey.in.button" },
+        { "from": "upKey.out.single", "to": "out.stepUp" },
+        { "from": "downKey.out.single", "to": "out.stepDown" },
+        { "from": "downKey.out.double", "to": "latch.in.InputS" },
+        { "from": "in.reset", "to": "latch.in.InputR" },
+        { "from": "downKey.out.double", "to": "timer.in.InputTrigger[0]" },
+        { "from": "latch.out.Q", "to": "out.latched" },
+        { "from": "timer.out.Q", "to": "out.delayedPulse" }
+      ],
+      "layout": {
+        "in": { "x": 0, "y": 272 }, "upKey": { "x": 272, "y": 0 },
+        "downKey": { "x": 272, "y": 194 }, "latch": { "x": 630, "y": 282 },
+        "timer": { "x": 630, "y": 465 }, "out": { "x": 990, "y": 165 }
+      }
+    },
+    "ShadeButton": {
+      "inputs": { "button": "Boolean" },
+      "outputs": { "single": "Boolean", "double": "Boolean" },
+      "parameters": {
+        "hold": { "type": "Duration" },
+        "window": { "type": "Duration" },
+        "pulse": { "type": "Duration", "default": 0.1 }
+      },
+      "nodes": {
+        "press": {
+          "native": "LongClick", "adopt": { "wired": true },
+          "args": { "Max": "$hold", "Time": "$pulse" }
+        },
+        "clicks": {
+          "native": "MultiClick", "adopt": { "wired": true },
+          "args": { "Max": "$window", "Time": "$pulse" }
+        }
+      },
+      "wires": [
+        { "from": "in.button", "to": "press.in.InputTrigger" },
+        { "from": "press.out.Q1", "to": "clicks.in.InputTrigger" },
+        { "from": "clicks.out.Q1", "to": "out.single" },
+        { "from": "clicks.out.Q2", "to": "out.double" }
+      ],
+      "layout": {
+        "in": { "x": 0, "y": 0 }, "press": { "x": 238, "y": 0 },
+        "clicks": { "x": 555, "y": 0 }, "out": { "x": 865, "y": 0 }
+      }
+    }
+  },
+  "instances": []
+}

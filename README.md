@@ -36,6 +36,10 @@ The tests exercise compilation with a local sample and upload to a loopback FTP 
 
 ## Manage multiple rooms
 
+For a pattern repeated many times on a single page, open [stored-switch.json](examples/stored-switch.json). **Instances → Find matches** lists each compatible switch separately. See [repeated switches](SUBGRAPHS.md#repeat-a-function-on-the-same-page) for the selection rules.
+
+For an example with two levels of nested calls, open [shading.json](examples/shading.json). Use **Instances → Find matches** to discover compatible pages for `RoomShade` or `GroupShade`. The [shading guide](SUBGRAPHS.md#reuse-the-shade-controls) explains the button logic and import steps.
+
 ![Page instances for RoomLight with fictional device names](docs/page-instances.png)
 
 1. Click **Load project**, choose your original `.Loxone` file and open a function. Click **Instances** next to **Add node**. The table uses the ports and parameters of the current function.
@@ -124,6 +128,6 @@ The original `compile-lighting` command still accepts [room-light.json](examples
 
 The XML adapter retains the complete UTF-8 document, including device commands, virtual I/O, Modbus settings, opaque scripting and unknown vendor data. Preserve the source in a private location. The project and its exports may contain credentials, personal information and network configuration. The sample, native files, build folder and local SDK are ignored by Git.
 
-Native export supports user-defined functions with Boolean signal ports, Boolean and Duration parameters, and the six primitives listed in [the guide](SUBGRAPHS.md). Each native page can host one top-level call containing multiple nested calls. Live variable reads and writes, variable remanence and execution sequencing are pending. Miniserver upload is available only in the Windows editor.
+Native export supports user-defined functions with Boolean signal ports, Boolean and Duration parameters, and the native blocks listed in [the guide](SUBGRAPHS.md). A native page can host a single top-level call or multiple calls matched to distinct existing blocks. Each can contain nested functions. Live variable reads and writes, variable remanence and execution sequencing are pending. Miniserver upload is available only in the Windows editor.
 
 See [design decisions](DESIGN.md) for the intended editor and compiler behavior.

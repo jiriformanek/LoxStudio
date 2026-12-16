@@ -273,7 +273,7 @@ public partial class MainWindow : Window
             Title = "Choose a new file for the compiled project", OverwritePrompt = false };
         if (target.ShowDialog(this) != true) return;
         result.Project.ExportNew(target.FileName);
-        Say($"Compiled {result.Pages.Count} pages   ·   {target.FileName}", Mint);
+        Say($"Compiled {result.Pages.Count} instances   ·   {target.FileName}", Mint);
     }
 
     private void History(bool forward)

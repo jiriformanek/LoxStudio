@@ -81,13 +81,18 @@ public partial class MainWindow
         Heading(Browser, "Page instances", () =>
         {
             Flush();
+            if (doc.Program.Repeats(doc.Active))
+            {
+                Instances.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                return;
+            }
             int idx = doc.Program.Instances.Count;
             Edit(() => doc.SetPage(-1, new(BlueprintDocument.Unique("Page", doc.Program.Instances.Select(p => p.Page)), doc.Active, [], [])));
             Pick(null, instance: idx);
         });
         foreach (var (item, i) in doc.Program.Instances.Select((p, i) => (p, i)))
             if (item.Function == doc.Active)
-                Row(item.Page, "", "\uE7C3", "E6B574", page == i, () => Pick(null, instance: i));
+                Row(item.DisplayName, "", "\uE7C3", "E6B574", page == i, () => Pick(null, instance: i));
     }
 
     private void Explain(string text)
@@ -217,7 +222,7 @@ public partial class MainWindow
             {
                 if (item.Function != doc.Active) continue;
                 count++;
-                var b = Btn(Inspector, "Page " + item.Page, () => Pick(null, instance: i), "E4EBF6", "232A36", "\uE7C3");
+                var b = Btn(Inspector, "Page " + item.DisplayName, () => Pick(null, instance: i), "E4EBF6", "232A36", "\uE7C3");
                 b.HorizontalContentAlignment = HorizontalAlignment.Left;
                 b.Margin = new(0, 6, 0, 0);
                 foreach (var (key, value) in item.Args)
@@ -267,24 +272,29 @@ public partial class MainWindow
         TitleLine(node.Label ?? old, node.Native ?? ("Call  /  " + node.Call));
         var name = Field("Node ID", old);
         TextBox? label = null, match = null;
+        bool imported = false;
         Dictionary<string, Parameter> schema = [];
         if (node.Native != null && Primitive.Names.Contains(node.Native))
         {
             var spec = Primitive.Get(node.Native);
+            imported = spec.Imported;
             schema = new(spec.Parameters);
             if (spec.Keys.Contains("Remanence")) schema["Remanence"] = new(SignalKind.Boolean);
             label = Field("Native label", node.Label ?? "");
             string mode = node.Adopt switch
             {
                 null => spec.Imported ? "Existing" : "New",
+                { Repeat: true } => "Repeat",
+                { Wired: true } => "Wired",
                 { Id: not null } or { Title: not null } => "Custom",
                 { Remanent: true } => "Remanent", { Remanent: false } => "Transient", _ => "Existing"
             };
             match = Field("Native block matching", mode);
-            var modes = new List<string> { "Existing" };
+            var modes = new List<string> { "Existing", "Wired", "Repeat" };
             if (!spec.Imported) modes.Add("New");
             if (schema.ContainsKey("Remanence")) modes.AddRange(["Transient", "Remanent"]);
             Choices(match, modes);
+            if (node.Adopt?.Repeat == true) Explain("Find matches creates one instance per matching block on each page.");
         }
         else if (node.Call != null && doc.Program.Functions.TryGetValue(node.Call, out var fn))
         {
@@ -299,8 +309,10 @@ public partial class MainWindow
             {
                 var selector = match.Text.Trim() switch
                 {
-                    "New" when node.Native != "LightController2" => null,
-                    "Existing" => node.Native == "LightController2" ? null : new Selection(),
+                    "New" when !imported => null,
+                    "Existing" => imported ? null : new Selection(),
+                    "Wired" => new Selection(Wired: true),
+                    "Repeat" => new Selection(Wired: true, Repeat: true),
                     "Remanent" when schema.ContainsKey("Remanence") => new Selection(true),
                     "Transient" when schema.ContainsKey("Remanence") => new Selection(false),
                     "Custom" when node.Adopt != null => node.Adopt,
@@ -317,8 +329,9 @@ public partial class MainWindow
 
     private void PageDetails(PageCall call)
     {
-        TitleLine("Page " + call.Page, doc.Active);
+        TitleLine("Page " + call.DisplayName, doc.Active);
         var title = Field("Native page title", call.Page);
+        title.IsReadOnly = call.Anchor != null;
         if (original != null) HardwareFields(call);
         else Btn(Inspector, "Load project to pick I/O", () => LoadProject(), Mint, "24333C").Margin = new(0, 10, 0, 0);
         var args = Arguments(doc.Graph.Parameters, call.Args, false);

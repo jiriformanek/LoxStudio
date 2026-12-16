@@ -4,8 +4,9 @@ using System.Xml;
 using LoxoneStudio.Core;
 using LoxoneStudio.Loxone;
 
-if (args is not (["inspect" or "validate" or "pages" or "expand" or "preview", _] or ["export" or "bindings", _, _] or
-    ["rename-page", _, _, _, _] or ["compile-lighting" or "compile", _, _, _]))
+if (!(args is ["import", _, _, _, _, _, ..] && args.Length % 2 == 0) &&
+    args is not (["inspect" or "validate" or "pages" or "expand" or "preview", _] or ["export" or "bindings", _, _] or
+    ["rename-page" or "import-repeated", _, _, _, _] or ["compile-lighting" or "compile", _, _, _]))
 {
     Console.Error.WriteLine("""
         loxstudio inspect <source>
@@ -16,6 +17,8 @@ if (args is not (["inspect" or "validate" or "pages" or "expand" or "preview", _
         loxstudio rename-page <source> <page-id> <new-title> <new-file>
         loxstudio expand <graph.json>
         loxstudio preview <program.json>
+        loxstudio import <source> <program.json> <new.json> <page> <function> [<page> <function> ...]
+        loxstudio import-repeated <source> <program.json> <new.json> <function>
         loxstudio compile <source> <program.json> <new-file>
         loxstudio compile-lighting <source> <lighting-plan.json> <new-file>
         """);
@@ -58,12 +61,50 @@ try
     var index = project.Index;
     switch (args[0])
     {
+        case "import-repeated":
+        case "import":
+            var template = SubgraphProgram.Load(args[2]);
+            var calls = template.Instances.ToList();
+            int skipped = 0;
+            if (args[0] == "import-repeated")
+            {
+                foreach (var candidate in WiringMatcher.Repetitions(project, template, args[4]))
+                {
+                    if (calls.Any(c => c.Page == candidate.Page && (c.Anchor == null || c.Anchor.Id == candidate.Anchor!.Id)))
+                    {
+                        skipped++;
+                        continue;
+                    }
+                    try { calls.Add(WiringMatcher.Import(project, template, candidate)); }
+                    catch (InvalidDataException ex)
+                    {
+                        skipped++;
+                        Console.Error.WriteLine($"Skipped candidate {calls.Count - template.Instances.Count + skipped} — {ex.Message}");
+                    }
+                }
+                if (calls.Count == template.Instances.Count) throw new InvalidDataException("No new matching instances.");
+            }
+            else for (int i = 4; i < args.Length; i += 2)
+            {
+                var call = new PageCall(args[i], args[i + 1], [], []);
+                if (calls.Any(c => c.Page == call.Page))
+                    throw new InvalidDataException($"Page {call.Page} is already mapped.");
+                try { calls.Add(WiringMatcher.Import(project, template, call)); }
+                catch (InvalidDataException ex) { throw new InvalidDataException($"Page {call.Page} — {ex.Message}", ex); }
+            }
+            var imported = template with { Instances = calls };
+            // Validate all calls together before creating a private file containing device IDs.
+            var check = SubgraphCompiler.Compile(project, imported);
+            var data = imported.ToJson();
+            using (var output = new FileStream(args[3], FileMode.CreateNew, FileAccess.Write)) output.Write(data);
+            Print(new { Imported = calls.Count - template.Instances.Count, Skipped = skipped, Total = check.Pages.Count });
+            break;
         case "compile":
             var compiled = SubgraphCompiler.Compile(project, SubgraphProgram.Load(args[2]));
             compiled.Project.ExportNew(args[3]);
             Print(new
             {
-                Pages = compiled.Pages.Select(p => p.Instance.Page),
+                Pages = compiled.Pages.Select(p => p.Instance.Page).Distinct(), Instances = compiled.Pages.Count,
                 Blocks = compiled.Pages.Sum(p => p.Blocks.Count), Wires = compiled.Pages.Sum(p => p.Wires.Count),
                 Connections = compiled.Project.Index.Connections.Count,
                 Problems = compiled.Project.Index.Problems.Count

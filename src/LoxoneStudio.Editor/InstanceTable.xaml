@@ -19,6 +19,17 @@
       <Button x:Name="Import" Content="Import from Config" DockPanel.Dock="Right" VerticalAlignment="Center"
         Margin="0,0,10,0" Background="#2A3443" Padding="14,9" Foreground="#ADCFFF"
         ToolTip="Recover wiring and timer settings from selected pages. Conflicting overrides and partial bindings skip the whole row."/>
+      <Button x:Name="Find" Content="Find matches" DockPanel.Dock="Right" VerticalAlignment="Center"
+        Margin="0,0,10,0" Background="#243F3B" Foreground="#74EACC" Padding="14,9"
+        ToolTip="Scan the loaded project for pages that implement this function."/>
+      <Grid x:Name="SearchBox" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="0,0,14,0" Width="234">
+        <TextBox x:Name="Search" MinHeight="36" Padding="10,5,30,5" VerticalContentAlignment="Center"
+          AutomationProperties.Name="Filter instances" ToolTip="Filter by page, instance or channel. Hidden rows are deselected."/>
+        <TextBlock x:Name="Placeholder" Text="Search page or channel" Margin="11,0,0,0" Foreground="#9CABC0"
+          IsHitTestVisible="False" VerticalAlignment="Center"/>
+        <Button x:Name="ClearSearch" Content="×" FontSize="17" HorizontalAlignment="Right" Padding="9,3"
+          ToolTip="Clear search" Visibility="Collapsed"/>
+      </Grid>
       <StackPanel>
         <TextBlock x:Name="FunctionName" Foreground="#73EBCD" FontSize="12" FontWeight="SemiBold"/>
         <TextBlock Text="Page instances" FontWeight="SemiBold" FontSize="23" Margin="0,2,0,0"/>

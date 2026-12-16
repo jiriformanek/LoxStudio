@@ -13,13 +13,16 @@ public partial class InstanceTable : Window
 {
     private readonly InstanceBatch batch;
     private readonly Dictionary<InstanceBatch.Row, CheckBox> checks = [];
+    private readonly Dictionary<InstanceBatch.Row, StackPanel> panels = [];
+    private readonly Dictionary<InstanceBatch.Row, string> searchable = [];
     private readonly Dictionary<InstanceBatch.Row, TextBlock> states = [];
     private readonly Dictionary<InstanceBatch.Row, List<string>> missing = [];
     private readonly Dictionary<string, Button> headers = [];
     private readonly CheckBox all = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new(13, 0, 12, 0),
-        ToolTip = "Select all pages" };
+        ToolTip = "Select all visible instances" };
     private string? parameter;
-    private const int PageWidth = 128, PortWidth = 168, ValueWidth = 116;
+    private int PageWidth => batch.Repeating ? 282 : 128;
+    private const int PortWidth = 168, ValueWidth = 116;
     private const string Mint = "6CE4C5", Gray = "A8B6CA", Blue = "9FC4FF", Amber = "FFBF71";
 
     internal InstanceTable(Window? owner, InstanceBatch batch)
@@ -39,9 +42,13 @@ public partial class InstanceTable : Window
         };
         all.Click += (_, _) =>
         {
-            foreach (var (row, box) in checks) box.IsChecked = row.Selected = all.IsChecked == true;
+            foreach (var (row, box) in checks)
+                if (panels[row].Visibility == Visibility.Visible) box.IsChecked = row.Selected = all.IsChecked == true;
             UpdateSelection();
         };
+        SearchBox.Visibility = batch.Repeating ? Visibility.Visible : Visibility.Collapsed;
+        Search.TextChanged += (_, _) => FilterRows();
+        ClearSearch.Click += (_, _) => Search.Clear();
         ParameterButton.Click += (_, _) =>
         {
             var menu = new ContextMenu { Background = Ink("283343"), Foreground = Ink("ECF3FF") };
@@ -62,6 +69,18 @@ public partial class InstanceTable : Window
         });
         Clear.Click += (_, _) => Try(() => SetValues(""));
         Remove.Click += (_, _) => { batch.RemoveSelected(); Rebuild(); };
+        Find.IsEnabled = batch.Source != null;
+        if (batch.Repeating) Add.Visibility = Match.Visibility = Visibility.Collapsed;
+        Find.Click += (_, _) => Try(() =>
+        {
+            var dialog = new FindPages(this, batch.Discovery());
+            if (dialog.ShowDialog() != true) return;
+            batch.ImportPages(dialog.Selection);
+            Search.Clear();
+            Rebuild();
+            Body.ScrollToBottom();
+            Notice($"Imported {dialog.Selection.Length} into the draft. Run Check all before applying changes.", Mint);
+        });
         Import.Click += (_, _) => Try(() =>
         {
             var result = batch.MatchSelected(importSettings: true);
@@ -111,7 +130,7 @@ public partial class InstanceTable : Window
     {
         var first = new DockPanel { Width = PageWidth };
         first.Children.Add(all);
-        first.Children.Add(Text("Page", "E2EAF6"));
+        first.Children.Add(Text(batch.Repeating ? "Page  ·  Instance" : "Page", "E2EAF6"));
         Columns.Children.Add(first);
         void Port(string key, string kind)
         {
@@ -174,15 +193,35 @@ public partial class InstanceTable : Window
         var pages = batch.Source == null ? SubgraphCompiler.Preview(program) :
             SubgraphCompiler.Compile(batch.Source, program).Pages;
         string scope = batch.Source == null ? "Graph only" : "Graph and hardware";
-        Notice($"{scope} checked   ·   {pages.Count} pages   ·   {pages.Sum(p => p.Blocks.Count)} native blocks   ·   {pages.Sum(p => p.Wires.Count)} wires", Mint);
+        Notice($"{scope} checked   ·   {pages.Count} instances   ·   {pages.Sum(p => p.Blocks.Count)} native blocks   ·   {pages.Sum(p => p.Wires.Count)} wires", Mint);
+    }
+
+    private void FilterRows()
+    {
+        string query = Search.Text.Trim();
+        Placeholder.Visibility = query.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ClearSearch.Visibility = query.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var (row, panel) in panels)
+        {
+            bool show = searchable[row].Contains(query, StringComparison.OrdinalIgnoreCase);
+            panel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show) checks[row].IsChecked = row.Selected = false;
+        }
+        bool none = panels.Count > 0 && panels.Values.All(p => p.Visibility != Visibility.Visible);
+        Empty.Visibility = panels.Count == 0 || none ? Visibility.Visible : Visibility.Collapsed;
+        if (batch.Repeating)
+            Empty.Text = none ? "No matching instances." : batch.Source == null ? "Load a project to find repeated blocks."
+                : "Use Find matches to import multiple instances on the same page.";
+        UpdateSelection();
     }
 
     private void UpdateSelection()
     {
         int count = checks.Keys.Count(r => r.Selected);
+        int shown = panels.Values.Count(p => p.Visibility == Visibility.Visible);
         Selection.Text = $"{count} selected";
-        all.IsEnabled = checks.Count != 0;
-        all.IsChecked = count == 0 ? false : count == checks.Count ? true : null;
+        all.IsEnabled = shown != 0;
+        all.IsChecked = count == 0 ? false : count == shown ? true : null;
         Remove.IsEnabled = Set.IsEnabled = Clear.IsEnabled = count > 0;
         Match.IsEnabled = batch.Source != null && checks.Keys.Any(r => r.Selected && r.Unbound && batch.CanBind(r));
         Import.IsEnabled = batch.Source != null && checks.Keys.Any(r => r.Selected && batch.CanBind(r));
@@ -208,7 +247,9 @@ public partial class InstanceTable : Window
     private void UpdateSummary()
     {
         int count = states.Values.Count(t => t.Tag is int n && n > 0);
-        Summary.Text = $"{states.Count} {(states.Count == 1 ? "page" : "pages")}   ·   {count} incomplete";
+        int pages = batch.Repeating ? batch.Rows.Select(r => r.Call.Page).Distinct().Count() : states.Count;
+        var prefix = batch.Repeating ? $"{states.Count} {(states.Count == 1 ? "instance" : "instances")}   ·   " : "";
+        Summary.Text = $"{prefix}{pages} {(pages == 1 ? "page" : "pages")}   ·   {count} incomplete";
         Notice(count > 0 ? "Incomplete rows can be applied as a draft. Hover over the row status for details." :
             "Apply changes to update the blueprint in one undo step.");
     }
@@ -217,21 +258,24 @@ public partial class InstanceTable : Window
     {
         Rows.Children.Clear();
         checks.Clear();
+        panels.Clear();
+        searchable.Clear();
         states.Clear();
         missing.Clear();
-        Empty.Visibility = batch.Rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var row in batch.Rows)
         {
             var panel = new StackPanel { Orientation = Orientation.Horizontal, Height = 70,
                 Background = Ink(checks.Count % 2 == 0 ? "161C25" : "131922") };
             var box = new CheckBox { VerticalAlignment = VerticalAlignment.Center, Margin = new(13, 0, 12, 0),
-                IsChecked = row.Selected, ToolTip = "Select " + row.Call.Page };
+                IsChecked = row.Selected, ToolTip = "Select " + row.Call.DisplayName };
             box.Click += (_, _) => { row.Selected = box.IsChecked == true; UpdateSelection(); };
             checks.Add(row, box);
+            panels.Add(row, panel);
+            searchable[row] = row.Call.DisplayName;
             var first = new DockPanel { Width = PageWidth };
             first.Children.Add(box);
-            var name = Pair(row.Call.Page, "", Mint);
-            name.ToolTip = row.Call.Page;
+            var name = Pair(row.Call.DisplayName, "", Mint);
+            name.ToolTip = row.Call.DisplayName;
             states.Add(row, (TextBlock)name.Children[1]);
             first.Children.Add(name);
             panel.Children.Add(first);
@@ -243,7 +287,7 @@ public partial class InstanceTable : Window
             UpdateRow(row);
             Rows.Children.Add(panel);
         }
-        UpdateSelection();
+        FilterRows();
         UpdateSummary();
     }
 
@@ -256,6 +300,7 @@ public partial class InstanceTable : Window
         var title = current != null ? HardwareSelection.DisplayName(current.Channel) :
             unresolved ? "Select channel…" : binding!.Type;
         var detail = binding == null ? "Unbound" : binding.Type + "  ·  " + binding.Pin;
+        searchable[row] += "\n" + title + "\n" + detail;
         string color = unresolved ? Amber : current?.Channel.Virtual == true ? "C5ACFF" : Gray;
         var b = new Button
         {
@@ -268,7 +313,7 @@ public partial class InstanceTable : Window
         b.Click += (_, _) => Try(() =>
         {
             if (!batch.CanBind(row)) throw new InvalidDataException("Load a Config project with this page before binding hardware.");
-            var dialog = new HardwarePicker(this, $"{batch.Function}    /    Page {row.Call.Page}",
+            var dialog = new HardwarePicker(this, $"{batch.Function}    /    Page {row.Call.DisplayName}",
                 $"Choose {(input ? "input" : "output")}   ·   {key}", batch.Options(row, key, input));
             if (dialog.ShowDialog() != true || dialog.Result?.Option is not { Unavailable: null } choice) return;
             batch.Bind(row, key, input, choice);
@@ -282,7 +327,7 @@ public partial class InstanceTable : Window
         var cell = new Grid { Width = ValueWidth - 12, Margin = new(6, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
         var field = new TextBox { Text = row.Values.GetValueOrDefault(key, ""), MinHeight = 34,
             VerticalContentAlignment = VerticalAlignment.Center };
-        System.Windows.Automation.AutomationProperties.SetName(field, $"{row.Call.Page} {key}");
+        System.Windows.Automation.AutomationProperties.SetName(field, $"{row.Call.DisplayName} {key}");
         var hint = Text(p.Default.ValueKind == JsonValueKind.Undefined ? "Required" : p.Default.GetRawText(), Gray);
         hint.Margin = new(10, 0, 0, 0);
         hint.IsHitTestVisible = false;
