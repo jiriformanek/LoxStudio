@@ -4,6 +4,8 @@ LoxoneStudio compiles reusable functions into editable Loxone Config projects. T
 
 ## Blueprint editor
 
+Open **Studio** to extract functions, find repeated native wiring, simulate logic offline or review compilation changes. Try [ComfortAlert](examples/comfort.json) with **Studio → Simulate offline → Run function**. The [Blueprint tools guide](docs/studio-tools.md) covers numeric signals, variables, execution pulses and the simulator.
+
 On Windows with the .NET 10 SDK, run the editor from the repository root.
 
 ```powershell
@@ -14,7 +16,7 @@ The editor opens an untitled copy of [RoomLight](examples/lighting.json). Use **
 
 1. Select **202** under **Page instances**, change the timeout to 420 seconds and press Enter. Selecting **103** shows its independent 600-second timeout. Select a parameter in the sidebar to change the shared default.
 2. Select a block to set its label, matching mode and arguments. Click a parameter chip to use the enclosing function's value. Use **Apply** or Enter to commit fields. Switching selections also applies edits. Escape cancels the pending edits.
-3. Use **+** beside each sidebar section to add functions, Boolean ports, parameters and page instances. Right-click the canvas or use **Add node** to insert a native block or call another function. Double-click a call to open its definition.
+3. Use **+** beside each sidebar section to add functions, typed ports, parameters and page instances. Right-click the canvas or use **Add node** to insert a native block or call another function. Double-click a call to open its definition.
 4. Drag from an output pin to an input pin to connect them. A new connection replaces that input's driver. Right-click an input to disconnect it. Select a wire or block and press Delete to remove it. Undo and redo use Ctrl+Z and Ctrl+Y.
 5. Drag blocks to arrange them. Pan by dragging the background, zoom with the wheel and press F to fit. The JSON stores the canvas layout separately from Config drawing coordinates.
 6. **Validate** (F5) checks expansion for the configured page instances. With a Config project loaded it also checks the hardware bindings by compiling in memory. **Compile** writes a new native file. Open the output in Config to review it.

@@ -59,12 +59,13 @@ public partial class MainWindow
             {
                 Flush();
                 string key = BlueprintDocument.Unique(kind.ToString().ToLowerInvariant(), names);
-                Edit(() => doc.SetMember(kind, null, key, new(SignalKind.Duration)));
+                Edit(() => doc.SetMember(kind, null, key, kind == Member.Parameter ? new(SignalKind.Duration) : null));
                 Pick(key, kind);
             });
             foreach (var key in names)
             {
-                string detail = "";
+                string detail = kind == Member.Parameter ? "" :
+                    (kind == Member.Input ? doc.Graph.Inputs : doc.Graph.Outputs)[key].ToString();
                 if (kind == Member.Parameter)
                 {
                     var p = doc.Graph.Parameters[key];
@@ -165,7 +166,7 @@ public partial class MainWindow
         if (schema.Count > 0) Heading(Inspector, references ? "Arguments" : "Overrides");
         foreach (var (key, p) in schema)
         {
-            var box = Field(key + (p.Type == SignalKind.Duration ? "  ·  seconds" : "  ·  Boolean"),
+            var box = Field(key + (p.Type == SignalKind.Duration ? "  ·  seconds" : "  ·  " + p.Type),
                 Display(args.GetValueOrDefault(key)));
             if (references) Choices(box, doc.Graph.Parameters.Where(k => k.Value.Type == p.Type).Select(k => "$" + k.Key));
             if (p.Type == SignalKind.Boolean) Choices(box, ["true", "false", ""]);
@@ -191,7 +192,7 @@ public partial class MainWindow
         if (Surface.SelectedTarget is string pin)
         {
             var link = doc.Graph.Wires.First(w => w.To == pin);
-            TitleLine("Connection", "Boolean signal");
+            TitleLine("Connection", "Signal");
             Explain(link.From + "\n  ↓\n" + pin);
             Btn(Inspector, "Disconnect", DeleteSelection, Red, icon: "\uE71B");
         }
@@ -244,11 +245,17 @@ public partial class MainWindow
         {
             var p = doc.Graph.Parameters[old];
             type = Field("Type", p.Type.ToString());
-            Choices(type, ["Duration", "Boolean"]);
+            Choices(type, ["Duration", "Boolean", "Number"]);
             value = Field("Default value", Display(p.Default));
             Explain("Leave blank for a required argument. Durations use seconds.");
         }
-        else Explain("Boolean signal. Renaming this pin updates its wires and page bindings.");
+        else
+        {
+            var current = (kind == Member.Input ? doc.Graph.Inputs : doc.Graph.Outputs)[old];
+            type = Field("Signal type", current.ToString());
+            Choices(type, ["Boolean", "Number", "Execution"]);
+            Explain("Use Execution inside functions. Connect Event or Pulse at hardware boundaries.");
+        }
         Form(() =>
         {
             Parameter? parameter = null;
@@ -256,10 +263,12 @@ public partial class MainWindow
             {
                 var signal = type.Text.Trim() switch
                 {
-                    "Duration" => SignalKind.Duration, "Boolean" => SignalKind.Boolean,
-                    _ => throw new InvalidDataException("Choose Duration or Boolean.")
+                    "Duration" when kind == Member.Parameter => SignalKind.Duration,
+                    "Boolean" => SignalKind.Boolean, "Number" => SignalKind.Number,
+                    "Execution" when kind != Member.Parameter => SignalKind.Execution,
+                    _ => throw new InvalidDataException("Choose a listed type.")
                 };
-                parameter = new(signal, BlueprintDocument.Value(value!.Text, signal));
+                parameter = new(signal, value == null ? default : BlueprintDocument.Value(value.Text, signal));
             }
             var key = name.Text.Trim();
             doc.SetMember(kind, old, key, parameter);
@@ -271,7 +280,7 @@ public partial class MainWindow
     {
         TitleLine(node.Label ?? old, node.Native ?? ("Call  /  " + node.Call));
         var name = Field("Node ID", old);
-        TextBox? label = null, match = null;
+        TextBox? label = null, match = null, variable = null, scope = null;
         bool imported = false;
         Dictionary<string, Parameter> schema = [];
         if (node.Native != null && Primitive.Names.Contains(node.Native))
@@ -280,21 +289,34 @@ public partial class MainWindow
             imported = spec.Imported;
             schema = new(spec.Parameters);
             if (spec.Keys.Contains("Remanence")) schema["Remanence"] = new(SignalKind.Boolean);
-            label = Field("Native label", node.Label ?? "");
-            string mode = node.Adopt switch
+            if (Primitive.IsVariable(node.Native))
             {
-                null => spec.Imported ? "Existing" : "New",
-                { Repeat: true } => "Repeat",
-                { Wired: true } => "Wired",
-                { Id: not null } or { Title: not null } => "Custom",
-                { Remanent: true } => "Remanent", { Remanent: false } => "Transient", _ => "Existing"
-            };
-            match = Field("Native block matching", mode);
-            var modes = new List<string> { "Existing", "Wired", "Repeat" };
-            if (!spec.Imported) modes.Add("New");
-            if (schema.ContainsKey("Remanence")) modes.AddRange(["Transient", "Remanent"]);
-            Choices(match, modes);
-            if (node.Adopt?.Repeat == true) Explain("Find matches creates one instance per matching block on each page.");
+                variable = Field("Variable name", node.Variable ?? old);
+                scope = Field("Scope", (node.Scope ?? Scope.Local).ToString());
+                Choices(scope, ["Local", "Instance", "Global"]);
+                Explain("Use one writer per name and scope. Enable Remanence on the writer to retain its value.");
+            }
+            if (node.Native == "Branch") Explain("Keep Condition stable during the execution pulse.");
+            if (node.Native == "Sequence") Explain("First fires immediately. Delay and Time control the second pulse.");
+            if (Primitive.Arithmetic(node.Native)) Explain("A wire on Input2 overrides its constant value.");
+            if (!Primitive.IsStudio(node.Native))
+            {
+                label = Field("Native label", node.Label ?? "");
+                string mode = node.Adopt switch
+                {
+                    null => spec.Imported ? "Existing" : "New",
+                    { Repeat: true } => "Repeat",
+                    { Wired: true } => "Wired",
+                    { Id: not null } or { Title: not null } => "Custom",
+                    { Remanent: true } => "Remanent", { Remanent: false } => "Transient", _ => "Existing"
+                };
+                match = Field("Native block matching", mode);
+                var modes = new List<string> { "Existing", "Wired", "Repeat" };
+                if (!spec.Imported) modes.Add("New");
+                if (schema.ContainsKey("Remanence")) modes.AddRange(["Transient", "Remanent"]);
+                Choices(match, modes);
+                if (node.Adopt?.Repeat == true) Explain("Find matches creates one instance per matching block on each page.");
+            }
         }
         else if (node.Call != null && doc.Program.Functions.TryGetValue(node.Call, out var fn))
         {
@@ -305,6 +327,12 @@ public partial class MainWindow
         Form(() =>
         {
             var next = node;
+            if (variable != null)
+            {
+                if (string.IsNullOrWhiteSpace(variable.Text) || !Enum.TryParse<Scope>(scope!.Text, out var storage) ||
+                    !Enum.IsDefined(storage)) throw new InvalidDataException("Choose a variable name and scope.");
+                next = node with { Variable = variable.Text.Trim(), Scope = storage };
+            }
             if (match != null)
             {
                 var selector = match.Text.Trim() switch

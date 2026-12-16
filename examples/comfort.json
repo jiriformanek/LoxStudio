@@ -1,0 +1,74 @@
+{
+  "functions": {
+    "ComfortAlert": {
+      "inputs": { "temperature": "Number", "enabled": "Boolean", "reset": "Boolean" },
+      "outputs": { "alert": "Boolean", "reminder": "Boolean", "muted": "Boolean" },
+      "parameters": {
+        "offset": { "type": "Number", "default": -0.5 },
+        "limit": { "type": "Number", "default": 24 },
+        "wait": { "type": "Duration", "default": 2 },
+        "remember": { "type": "Boolean", "default": true }
+      },
+      "nodes": {
+        "correct": { "native": "Add", "args": { "Input2": "$offset" } },
+        "hot": { "native": "Greater", "args": { "Input2": "$limit" } },
+        "crossed": { "native": "Event" },
+        "route": { "native": "Branch" },
+        "notify": { "call": "NotifyTwice", "args": { "wait": "$wait" } },
+        "latch": { "native": "Variable", "variable": "Overheat", "scope": "Instance", "args": { "Remanence": "$remember" } },
+        "read": { "native": "ReadVariable", "variable": "Overheat", "scope": "Instance" },
+        "silent": { "native": "Pulse" }
+      },
+      "layout": {
+        "in": { "x": 0, "y": 260 },
+        "correct": { "x": 220, "y": 0 },
+        "hot": { "x": 500, "y": 0 },
+        "crossed": { "x": 780, "y": 0 },
+        "route": { "x": 780, "y": 220 },
+        "notify": { "x": 1060, "y": 220 },
+        "latch": { "x": 1340, "y": 0 },
+        "read": { "x": 1340, "y": 250 },
+        "silent": { "x": 1060, "y": 500 },
+        "out": { "x": 1640, "y": 320 }
+      },
+      "wires": [
+        { "from": "in.temperature", "to": "correct.in.Input1" },
+        { "from": "correct.out.AQ", "to": "hot.in.Input1" },
+        { "from": "hot.out.Q", "to": "crossed.in.Trigger" },
+        { "from": "crossed.out.Then", "to": "route.in.Exec" },
+        { "from": "in.enabled", "to": "route.in.Condition" },
+        { "from": "route.out.True", "to": "notify.in.start" },
+        { "from": "route.out.False", "to": "silent.in.Exec" },
+        { "from": "notify.out.first", "to": "latch.in.Set" },
+        { "from": "in.reset", "to": "latch.in.Reset" },
+        { "from": "read.out.Value", "to": "out.alert" },
+        { "from": "notify.out.second", "to": "out.reminder" },
+        { "from": "silent.out.Q", "to": "out.muted" }
+      ]
+    },
+    "NotifyTwice": {
+      "inputs": { "start": "Execution" },
+      "outputs": { "first": "Boolean", "second": "Boolean" },
+      "parameters": { "wait": { "type": "Duration", "default": 2 } },
+      "nodes": {
+        "order": { "native": "Sequence", "args": { "Delay": "$wait" } },
+        "immediate": { "native": "Pulse" },
+        "later": { "native": "Pulse", "args": { "Time": 0.5 } }
+      },
+      "layout": {
+        "order": { "x": 220, "y": 50 },
+        "immediate": { "x": 510, "y": 0 },
+        "later": { "x": 510, "y": 178 },
+        "out": { "x": 800, "y": 70 }
+      },
+      "wires": [
+        { "from": "in.start", "to": "order.in.Exec" },
+        { "from": "order.out.First", "to": "immediate.in.Exec" },
+        { "from": "order.out.Second", "to": "later.in.Exec" },
+        { "from": "immediate.out.Q", "to": "out.first" },
+        { "from": "later.out.Q", "to": "out.second" }
+      ]
+    }
+  },
+  "instances": []
+}

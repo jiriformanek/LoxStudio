@@ -278,6 +278,7 @@ public class InstanceTests
         RenderDiscovery();
         RenderShadeButtons();
         StoredSwitchTests.Render();
+        StudioViews.Render();
     }
 
     private static void RenderShadeButtons()

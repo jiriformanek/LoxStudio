@@ -59,10 +59,11 @@ internal sealed class MiniserverProgram
     {
         if (!Matches(source))
             throw new InvalidDataException("Load the server copy and review the bindings before uploading.");
-        var compiled = SubgraphCompiler.Compile(Project, program).Project.ToBytes();
+        var result = SubgraphCompiler.Compile(Project, program).Project;
+        var compiled = result.ToBytes();
         if (compiled.AsSpan().SequenceEqual(Project.ToBytes()))
             throw new InvalidDataException("The server already has this program.");
-        return new(this, ProgramArchive.Replace(backup, compiled));
+        return new(this, ProgramArchive.Replace(backup, compiled)) { Compiled = result };
     }
 
     private async Task CheckUnchanged(IProgramStore store, CancellationToken token)
@@ -78,6 +79,7 @@ internal sealed class MiniserverProgram
 
     internal sealed class Upload(MiniserverProgram snapshot, byte[] payload)
     {
+        internal required NativeProject Compiled { get; init; }
         internal bool RenameAttempted { get; private set; }
 
         internal async Task Stage(IProgramStore store, string backupPath, CancellationToken token)

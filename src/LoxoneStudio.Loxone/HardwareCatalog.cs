@@ -46,6 +46,9 @@ public sealed class HardwareCatalog
         ports = index.Connectors.Values.ToLookup(o => o.ObjectId);
         incoming = index.Connections.ToLookup(c => c.Target.Id);
         outgoing = index.Connections.ToLookup(c => c.Source.Id);
+        var analogRefs = root.Descendants("C").Where(e =>
+            (string?)e.Attribute("Type") is "InputRef" or "OutputRef" && (string?)e.Attribute("Analog") == "true")
+            .Select(e => (string?)e.Attribute("Ref")).OfType<string>().ToHashSet();
         foreach (var e in root.Descendants("C"))
         {
             var obj = index.Objects[(string)e.Attribute("U")!];
@@ -53,7 +56,7 @@ public sealed class HardwareCatalog
                 obj.Type == "Memory" && (string?)e.Attribute("Tp") == "2") continue;
             bool input = Inputs.TryGetValue(obj.Type, out var spec);
             bool output = Outputs.TryGetValue(obj.Type, out var link);
-            bool analog = (string?)e.Attribute("Analog") == "true" || obj.Type is "ModbusAActor" or "TreeAactor" or "VoltageOut"
+            bool analog = analogRefs.Contains(obj.Id) || (string?)e.Attribute("Analog") == "true" || obj.Type is "ModbusAActor" or "TreeAactor" or "VoltageOut"
                 || obj.Type == "Memory" && (string?)e.Attribute("Tp") == "1";
             string? first = null, second = null;
             if (input)

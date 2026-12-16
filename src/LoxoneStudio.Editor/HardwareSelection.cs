@@ -50,10 +50,15 @@ internal static class HardwareSelection
                     used.Add(choice.Channel.Id);
             }
         }
+        var graph = program.Functions.GetValueOrDefault(call.Function);
+        var signal = (input ? graph?.Inputs : graph?.Outputs)?.GetValueOrDefault(name);
         return catalog.Choices(call.Page, input, current).Select(option =>
         {
             var c = option.Channel;
             var row = used.Contains(c.Id) ? option with { Unavailable = "Bound in graph" } : option;
+            if (signal == Core.SignalKind.Number && (!c.Analog || row.Binding.Pin != (input ? "AQ" : "AI")))
+                row = row with { Unavailable = "Analog required" };
+            if (signal == Core.SignalKind.Execution) row = row with { Unavailable = "Use Event or Pulse" };
             string detail = $"{c.Title}  ·  {c.Type}\nDevice   {c.Id}";
             if (row.Local && row.Binding.Id != null) detail += "\nReference   " + row.Binding.Id;
             string identity = row.Local && row.Binding.Id != null && row.Binding.Id != current?.Id

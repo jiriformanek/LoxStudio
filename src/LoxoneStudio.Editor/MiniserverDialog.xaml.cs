@@ -137,7 +137,11 @@ public partial class MiniserverDialog : Window
     {
         var current = snapshot!;
         MiniserverProgram.Upload upload;
-        try { upload = current.Prepare(checkedSource(), program); }
+        try
+        {
+            upload = current.Prepare(checkedSource(), program);
+            if (!StudioDialog.Review(this, current.Project, upload.Compiled, "Continue to backup and confirmation")) return;
+        }
         catch (Exception ex) { Say(ex.Message, "FF929C"); return; }
 
         var dialog = new SaveFileDialog { Title = "Choose a new private ZIP for the original server backup",

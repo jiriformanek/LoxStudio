@@ -28,6 +28,7 @@ internal sealed class BlueprintCanvas : FrameworkElement
     private sealed record Card(string Id, Rect Box, string Name, string Type, string Color, Pin[] Pins, string[] Args);
     private readonly List<Card> cards = [];
     private readonly Dictionary<string, Pin> pins = [];
+    private readonly Dictionary<string, string> signalColors = [];
     private readonly List<(Wire Wire, Geometry Curve)> lines = [];
     private readonly HashSet<string> linked = [];
     private readonly Typeface regular = new("Segoe UI"), bold = new("Segoe UI Semibold"), code = new("Consolas");
@@ -39,6 +40,8 @@ internal sealed class BlueprintCanvas : FrameworkElement
     private Pin? pending;
     private bool panning;
     private string? hover;
+    private string? selectionFunction;
+    public HashSet<string> Selection { get; } = [];
     public string? Selected { get; set; }
     public string? SelectedTarget { get; set; }
     public Action<string?> Select = _ => { };
@@ -63,9 +66,13 @@ internal sealed class BlueprintCanvas : FrameworkElement
 
     public void Refresh(BlueprintDocument document)
     {
+        if (doc != document || selectionFunction != document.Active) Selection.Clear();
+        selectionFunction = document.Active;
+        Selection.IntersectWith(document.Graph.Nodes.Keys);
         doc = document;
         cards.Clear();
         pins.Clear();
+        signalColors.Clear();
         linked.Clear();
         var graph = doc.Graph;
         void Add(string id, string name, string type, string color, IEnumerable<string> left,
@@ -90,6 +97,10 @@ internal sealed class BlueprintCanvas : FrameworkElement
                         names[i], labelWidth);
                     ports.Add(pin);
                     pins[path] = pin;
+                    signalColors[path] = FunctionExtraction.Kind(doc.Program, graph, path) switch
+                    {
+                        SignalKind.Number => "FFB663", SignalKind.Execution => "EEF4FF", _ => "51D5BA"
+                    };
                 }
             }
             Side(a, false);
@@ -107,6 +118,8 @@ internal sealed class BlueprintCanvas : FrameworkElement
             var initial = new NodePosition(215 + n % columns * 284, n / columns * 262);
             n++;
             string[] args = node.Args.Select(a => a.Key + "   " + a.Value).ToArray();
+            if (Primitive.IsVariable(node.Native))
+                args = [$"{node.Scope ?? Scope.Local}   {node.Variable ?? key}", .. args];
             if (node.Call != null && doc.Program.Functions.TryGetValue(node.Call, out var call))
                 Add(key, node.Label ?? key, type, "B99AFF", call.Inputs.Keys, call.Outputs.Keys, initial, args);
             else if (node.Native != null && Primitive.Names.Contains(node.Native))
@@ -211,12 +224,13 @@ internal sealed class BlueprintCanvas : FrameworkElement
                   TextAlignment = right ? TextAlignment.Right : TextAlignment.Left };
             dc.DrawText(text, new(x, y));
         }
+        string Signal(string path) => signalColors[path];
         foreach (var (wire, path) in lines)
         {
             bool hot = SelectedTarget == wire.To || hover == wire.From || hover == wire.To;
             bool focus = Selected != null && (wire.From.StartsWith(Selected + ".") || wire.To.StartsWith(Selected + "."));
             dc.DrawGeometry(null, new(Ink("101319"), 7), path);
-            dc.DrawGeometry(null, new(Ink(hot ? "FFE095" : focus ? "6DFFE0" : "41BEA9"), hot ? 4 : 2.6), path);
+            dc.DrawGeometry(null, new(Ink(hot ? "FFE095" : focus ? "6DFFE0" : Signal(wire.From)), hot ? 4 : 2.6), path);
         }
         foreach (var card in cards)
         {
@@ -224,7 +238,7 @@ internal sealed class BlueprintCanvas : FrameworkElement
             double x = r.X, y = r.Y, w = r.Width;
             if (x + w < -offset.X / scale || x > (ActualWidth - offset.X) / scale ||
                 r.Bottom < -offset.Y / scale || y > (ActualHeight - offset.Y) / scale) continue;
-            bool selected = card.Id == Selected;
+            bool selected = Selection.Count > 0 ? Selection.Contains(card.Id) : card.Id == Selected;
             dc.DrawRoundedRectangle(Ink("8207080D"), null, new Rect(x + 2, y + 6, w, r.Height), 10, 10);
             dc.DrawRoundedRectangle(Ink("202630"), null, r, 9, 9);
             dc.DrawRoundedRectangle(Ink("22" + card.Color), null, new Rect(x, y, w, 44), 9, 9);
@@ -240,8 +254,8 @@ internal sealed class BlueprintCanvas : FrameworkElement
             foreach (var pin in card.Pins)
             {
                 bool hot = hover == pin.Path || pending == pin;
-                dc.DrawEllipse(Ink(hot || linked.Contains(pin.Path) ? "61E5C8" : "19202B"),
-                    new(Ink(hot ? "FFFFFF" : "70EAD0"), 2), pin.At, hot ? 8 : 6, hot ? 8 : 6);
+                dc.DrawEllipse(Ink(hot || linked.Contains(pin.Path) ? Signal(pin.Path) : "19202B"),
+                    new(Ink(hot ? "FFFFFF" : Signal(pin.Path)), 2), pin.At, hot ? 8 : 6, hot ? 8 : 6);
                 double width = pin.LabelWidth;
                 Text(pin.Label, pin.Source ? r.Right - 16 - width : x + 16, pin.At.Y - 10,
                     "E5EAF3", 15, regular, width, pin.Source);
@@ -285,6 +299,18 @@ internal sealed class BlueprintCanvas : FrameworkElement
         anchor = World(p);
         var pin = HitPin(anchor);
         var card = cards.LastOrDefault(c => c.Box.Contains(anchor));
+        if (e.ChangedButton == MouseButton.Left && pin == null)
+        {
+            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && card != null && doc.Graph.Nodes.ContainsKey(card.Id))
+            {
+                if (!Selection.Add(card.Id)) Selection.Remove(card.Id);
+                Hint($"{Selection.Count} selected   ·   Studio → Extract function");
+                InvalidateVisual();
+                return;
+            }
+            Selection.Clear();
+            InvalidateVisual();
+        }
         if (e.ChangedButton == MouseButton.Right)
         {
             if (pin != null && !pin.Source) Commit(() => doc.Disconnect(pin.Path));

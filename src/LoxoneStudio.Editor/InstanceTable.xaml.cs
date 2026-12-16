@@ -146,7 +146,7 @@ public partial class InstanceTable : Window
         {
             var button = new Button
             {
-                Content = Pair(key, p.Type == SignalKind.Duration ? "SECONDS" : "BOOLEAN", Blue),
+                Content = Pair(key, p.Type == SignalKind.Duration ? "SECONDS" : p.Type.ToString().ToUpperInvariant(), Blue),
                 Width = ValueWidth, Padding = new(9, 0, 6, 0), HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 ToolTip = $"Select {key} for bulk editing"
             };
@@ -161,7 +161,8 @@ public partial class InstanceTable : Window
     {
         parameter = key;
         ParameterButton.Content = key + "    ▾";
-        Unit.Text = batch.Graph.Parameters[key].Type == SignalKind.Duration ? "seconds" : "true / false";
+        Unit.Text = batch.Graph.Parameters[key].Type == SignalKind.Duration ? "seconds" :
+            batch.Graph.Parameters[key].Type == SignalKind.Number ? "number" : "true / false";
         Value.Text = "";
         foreach (var (name, header) in headers)
             header.Background = name == key ? Ink("2B3E57") : Brushes.Transparent;
@@ -337,7 +338,7 @@ public partial class InstanceTable : Window
             hint.Visibility = field.Text.Trim().Length == 0 && !field.IsKeyboardFocused ? Visibility.Visible : Visibility.Hidden;
             hint.Foreground = Ink(issue == null ? Gray : Amber);
             field.BorderBrush = Ink(issue == null ? "394656" : "BF874C");
-            field.ToolTip = issue ?? (p.Type == SignalKind.Duration ? "Positive seconds" : "true or false");
+            field.ToolTip = issue ?? (p.Type == SignalKind.Duration ? "Positive seconds" : p.Type == SignalKind.Number ? "Number" : "true or false");
         }
         field.IsKeyboardFocusedChanged += (_, _) => Sync();
         field.TextChanged += (_, _) =>

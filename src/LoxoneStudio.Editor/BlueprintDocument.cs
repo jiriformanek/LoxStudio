@@ -92,6 +92,9 @@ internal sealed class BlueprintDocument
         return name + n;
     }
 
+    public void Extract(IEnumerable<string> selected, string name) =>
+        Program = FunctionExtraction.Extract(Program, Active, selected, name);
+
     public void NewFunction()
     {
         Active = Unique("Function", Program.Functions.Keys);
@@ -147,6 +150,9 @@ internal sealed class BlueprintDocument
 
     public void Wire(string source, string target)
     {
+        var from = FunctionExtraction.Kind(Program, Graph, source);
+        var to = FunctionExtraction.Kind(Program, Graph, target);
+        if (from != to) throw new InvalidDataException($"Cannot connect {from} to {to}. Add a conversion block.");
         var wires = Graph.Wires.Where(w => w.To != target).ToList();
         wires.Add(new(source, target));
         Program.Functions[Active] = Graph with { Wires = wires };
@@ -197,7 +203,7 @@ internal sealed class BlueprintDocument
             if (name != old && (param ? Graph.Parameters.ContainsKey(name) : ports.ContainsKey(name)))
                 throw new InvalidDataException("This name already exists.");
             if (param) Graph.Parameters[name] = parameter!;
-            else ports[name] = SignalKind.Boolean;
+            else ports[name] = parameter?.Type ?? (old != null ? ports[old] : SignalKind.Boolean);
         }
         if (old == null || name == old) return;
         if (param)
@@ -235,9 +241,10 @@ internal sealed class BlueprintDocument
             return JsonSerializer.SerializeToElement(text);
         if (type == SignalKind.Boolean && bool.TryParse(text, out bool flag))
             return JsonSerializer.SerializeToElement(flag);
-        if (type == SignalKind.Duration && decimal.TryParse(text.Replace(',', '.'), NumberStyles.AllowDecimalPoint,
-            CultureInfo.InvariantCulture, out decimal seconds) && seconds > 0)
+        if (type is SignalKind.Duration or SignalKind.Number &&
+            decimal.TryParse(text.Replace(',', '.'), NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+            CultureInfo.InvariantCulture, out decimal seconds) && (type == SignalKind.Number || seconds > 0))
             return JsonSerializer.SerializeToElement(seconds);
-        throw new InvalidDataException($"Invalid {type} value '{text}'. Use a matching parameter, positive seconds or true/false.");
+        throw new InvalidDataException($"Invalid {type} value '{text}'. Use a matching parameter, a number, positive seconds or true/false.");
     }
 }

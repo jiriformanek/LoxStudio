@@ -85,8 +85,8 @@ The wrappers manage the direction triggers. Calibration, group targets, other tr
 ## Ports, arguments and wires
 
 - Identifiers are case-sensitive. Avoid dots and brackets in names. The node names `in` and `out` are reserved.
-- Runtime ports currently carry Boolean signals. A source is `in.name` or `node.out.pin`. A destination is `out.name` or `node.in.pin`. One source can feed several destinations. Each destination has at most one driver.
-- Parameters are compile-time values. Use positive seconds for `Duration` and JSON `true` or `false` for `Boolean`. A string such as `"$timeout"` reads a parameter of the enclosing function.
+- Runtime ports carry Boolean, Number or Execution signals. See [Blueprint tools](docs/studio-tools.md) for analog blocks, variables, pulse execution, extraction and simulation. A source is `in.name` or `node.out.pin`. A destination is `out.name` or `node.in.pin`. One source can feed several destinations. Each destination has at most one driver.
+- Parameters are compile-time values. Use signed decimals for `Number`, positive seconds for `Duration` and JSON `true` or `false` for `Boolean`. A string such as `"$timeout"` reads a parameter of the enclosing function.
 - Each node has either `native` or `call`. Recursive calls and feedback consisting entirely of logic gates are rejected. Feedback through timers and the lighting controller is supported.
 
 | Native block | Required inputs | Optional inputs | Output | Arguments |
@@ -110,13 +110,13 @@ The two trigger slots become separate connections on a single native input. Omit
 The visual workflow is described in [Bind hardware visually](README.md#bind-hardware-visually). The following steps also work when editing JSON directly.
 
 1. Set up hardware and references in Config. Run `loxstudio bindings house.Loxone 103` to list references on the page. Keep the output private.
-2. Add one `instances` entry for the page title. Match all input and output names to the function's ports. The binding `{ "type": "Memory", "pin": "Q" }` selects an InputRef by the referenced device type and reads its Q pin. Use `Q` or `AQ` for inputs and `I` or `AI` for outputs. Select pins that represent Boolean signals in your project.
+2. Add one `instances` entry for the page title. Match all input and output names to the function's ports. The binding `{ "type": "Memory", "pin": "Q" }` selects an InputRef by the referenced device type and reads its Q pin. Use `Q` or `AQ` for inputs and `I` or `AI` for outputs. For Number, select analog channels with `AQ` or `AI`. Use Event and Pulse to bridge execution pins.
 3. If several references have the same type, add `"id"` with the page reference ID from `bindings`. Use a distinct reference for each port. For fan-out, bind a signal once and wire it to multiple nodes inside the function.
 4. Run `loxstudio compile house.Loxone lighting.json output.Loxone`, then `loxstudio validate output.Loxone`. Use a new output name each time. Inspect the result in Config before using it on a controller.
 
 An optional `deviceId` selects the physical or virtual endpoint. The separate `id` identifies the existing page reference to reuse. The picker supplies these IDs. For example, a lamp can target a virtual command with `{ "type": "VirtualOutCmd", "pin": "AI", "id": "<page-reference-id>", "deviceId": "<command-id>" }`. When a selected device has no page reference and no reference ID was provided, the compiler can create a reference for supported format 285 devices.
 
-The compiler can retarget references for digital and voltage inputs, Tree sensors, 1-Wire sensors, RS485 and Modbus sensors and actuators, memory, relays, analog Tree actors, virtual inputs, HTTP input commands and virtual output commands. Other families may require existing references created in Config. Text channels are outside the Boolean signal model. A server or transport that groups virtual commands is not a signal. Choose the individual command.
+The compiler can retarget references for digital and voltage inputs, Tree sensors, 1-Wire sensors, RS485 and Modbus sensors and actuators, memory, relays, analog Tree actors, virtual inputs, HTTP input commands and virtual output commands. Other families may require existing references created in Config. Text channels are unsupported. A server or transport that groups virtual commands is not a signal. Choose the individual command.
 
 When replacing a lamp, the compiler detaches the old actuator and connects the new one in the exported file. It rejects shared input references with unrelated consumers, outputs already driven elsewhere and duplicate explicit assignments. Compile from the original project for each revision.
 

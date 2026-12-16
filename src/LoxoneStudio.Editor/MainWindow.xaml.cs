@@ -127,7 +127,7 @@ public partial class MainWindow : Window
     private void Safe(Action action)
     {
         try { action(); }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or
+        catch (Exception ex) when (ex is IOException or KeyNotFoundException or ArithmeticException or InvalidDataException or ArgumentException or
             InvalidOperationException or UnauthorizedAccessException or JsonException or System.Xml.XmlException or FormatException)
         { Say(ex.Message, Red); }
     }
@@ -269,6 +269,7 @@ public partial class MainWindow : Window
         Flush();
         if (original == null && !LoadProject()) return;
         var result = BuildProject();
+        if (!StudioDialog.Review(this, original!, result.Project, "Continue to export")) return;
         var target = new SaveFileDialog { Filter = ProjectFilter, DefaultExt = ".Loxone", FileName = "Compiled.Loxone",
             Title = "Choose a new file for the compiled project", OverwritePrompt = false };
         if (target.ShowDialog(this) != true) return;
@@ -383,8 +384,9 @@ public partial class MainWindow : Window
                 var id = BlueprintDocument.Unique(key, doc.Graph.Nodes.Keys.Append("in").Append("out"));
                 var node = call ? new Node(Call: name) : new Node(Native: name);
                 if (!call)
-                    foreach (string arg in Primitive.Get(name).Parameters.Keys)
-                        node.Args[arg] = JsonSerializer.SerializeToElement(1);
+                    foreach (var (arg, spec) in Primitive.Get(name).Parameters)
+                        node.Args[arg] = spec.Default.ValueKind == JsonValueKind.Undefined ?
+                            JsonSerializer.SerializeToElement(1) : spec.Default;
                 for (int attempt = 0; attempt < 30 && doc.Graph.Layout?.Values.Any(v =>
                     Math.Abs(v.X - position.X) < 20 && Math.Abs(v.Y - position.Y) < 20) == true; attempt++)
                     position = new(position.X + 32, position.Y + 40);
@@ -392,11 +394,14 @@ public partial class MainWindow : Window
                 Pick(id);
             }, call ? "C6AAFF" : "D6E4F9", icon: call ? "\uE8F1" : "\uECAA").HorizontalContentAlignment = HorizontalAlignment.Left;
         }
-        Heading(LibraryList, "Native blocks");
-        foreach (var name in Primitive.Names.Order()) Item(name, false);
+
         var others = doc.Program.Functions.Keys.Where(n => n != doc.Active).ToArray();
         if (others.Length > 0) Heading(LibraryList, "Call function");
         foreach (var name in others) Item(name, true);
+        Heading(LibraryList, "Flow and variables");
+        foreach (var name in Primitive.Names.Where(Primitive.IsStudio).Order()) Item(name, false);
+        Heading(LibraryList, "Native blocks");
+        foreach (var name in Primitive.Names.Where(n => !Primitive.IsStudio(n)).Order()) Item(name, false);
         Library.MaxHeight = Math.Min(450, Surface.ActualHeight);
         Library.Margin = new(Math.Clamp(p.X, 0, Math.Max(0, Surface.ActualWidth - 240)),
             Math.Clamp(p.Y, 0, Math.Max(0, Surface.ActualHeight - Library.MaxHeight)), 0, 0);

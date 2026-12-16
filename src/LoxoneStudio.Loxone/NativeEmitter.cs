@@ -15,6 +15,13 @@ internal static class NativeEmitter
         var objects = page.Elements("C").ToLookup(o => Attribute(o, "Type"));
         claimed ??= [];
         var sources = new Dictionary<string, XElement>();
+        foreach (var (path, external) in graph.External)
+        {
+            var pages = index.Pages.Where(p => p.Title == external.Writer.Page).ToArray();
+            if (pages.Length != 1) throw new InvalidDataException("Global writer needs a unique native page.");
+            var id = StableId(pages[0].Id, external.Path, external.Pin, external.Writer.Anchor);
+            sources.Add(path, new XElement("Co", new XAttribute("U", id)));
+        }
         var targets = new Dictionary<string, XElement>();
         var gates = new List<XElement>();
         var managed = new List<XElement>();
@@ -169,7 +176,7 @@ internal static class NativeEmitter
         int x = 2880 + (position % 5) * 2112, y = 8640 + (position / 5) * 1344;
         int height = spec.Block.Name switch
         {
-            "Not" => 504, "OnPulseDelay" or "RSFlipFlop" or "MultiClick" => 888,
+            "Not" => 504, "OnPulseDelay" or "RSFlipFlop" or "MultiClick" or "AnalogThresholdTrigger" or "AMemory" => 888,
             "LongClick" => 1272, _ => 696
         };
         var node = new XElement("C", new XAttribute("Type", spec.Block.Name),
@@ -177,6 +184,8 @@ internal static class NativeEmitter
             new XAttribute("Px", x), new XAttribute("Py", y), new XAttribute("Px2", x + 1344),
             new XAttribute("Py2", y + height), new XAttribute("Cl", "141,255,112"),
             new XAttribute("Nio", spec.Keys.Length), new XAttribute("WF", 16384));
+        if (spec.Block.Name == "Greater") node.SetAttributeValue("WF", 131072);
+        if (spec.Block.Name == "GreaterEqual") node.SetAttributeValue("WF", 147456);
         if (spec.Block.Name == "MultiClick") node.Attribute("WF")!.Remove();
         foreach (var key in spec.Keys)
         {

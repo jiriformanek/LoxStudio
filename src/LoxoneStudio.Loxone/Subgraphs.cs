@@ -66,6 +66,10 @@ public sealed record Selection(bool? Remanent = null, string? Title = null, stri
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Repeat = false);
 public sealed record Node(string? Native = null, string? Call = null, string? Label = null, Selection? Adopt = null)
 {
+    // An extracted call keeps the native identities its contents had in the caller.
+    public bool? PreservePaths { get; init; }
+    public string? Variable { get; init; }
+    public Scope? Scope { get; init; }
     public Dictionary<string, JsonElement> Args { get; init; } = [];
 }
 
@@ -98,12 +102,20 @@ public sealed record PageCall(string Page, string Function, Dictionary<string, B
 }
 
 public sealed record NativeNode(string Path, string NativeType, string? Label, Selection? Adopt,
-    Dictionary<string, JsonElement> Settings);
-public sealed record PageGraph(PageCall Instance, IReadOnlyList<NativeNode> Blocks, IReadOnlyList<Wire> Wires);
+    Dictionary<string, JsonElement> Settings)
+{
+    internal string? Variable { get; init; }
+    internal Scope Scope { get; init; }
+    internal string? LocalOwner { get; init; }
+}
+public sealed record PageGraph(PageCall Instance, IReadOnlyList<NativeNode> Blocks, IReadOnlyList<Wire> Wires)
+{
+    internal Dictionary<string, (PageCall Writer, string Path, string Pin)> External { get; init; } = [];
+}
 public sealed record NativeBuild(NativeProject Project, IReadOnlyList<PageGraph> Pages);
 
 // Only native primitives know Config connector keys. Functions compose them by name.
-internal sealed record Primitive(NativeBlock Block, string[] RequiredInputs, string[] Keys,
+internal sealed partial record Primitive(NativeBlock Block, string[] RequiredInputs, string[] Keys,
     Dictionary<string, Parameter> Parameters, bool Imported = false)
 {
     private static readonly Scalar Bit = new(SignalKind.Boolean);
@@ -151,7 +163,7 @@ internal sealed record Primitive(NativeBlock Block, string[] RequiredInputs, str
         Shade("AutoJalousie", "OutputUp", "OutputDown"), Shade("CentralShade", "OutOpen", "OutClose"),
         new Primitive(new("LightController2", [Port("I1"), Port("Reset")], [Port("AQ1")]),
             ["I1"], ["I1", "Reset", "AQ1"], [], Imported: true)
-    }.ToDictionary(p => p.Block.Name);
+    }.Concat(Additional()).ToDictionary(p => p.Block.Name);
 
     public static IEnumerable<string> Names => Catalog.Keys;
 

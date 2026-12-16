@@ -14,6 +14,7 @@ internal sealed class ParameterImport
     internal void Observe(NativeNode node, string key, XElement pin)
     {
         string location = $"{node.Path}.{key}";
+        if (key == "Input2" && pin.Elements("In").Any() && !Origins.ContainsKey((node.Path, key))) return;
         if (pin.Elements("In").Any())
             throw new InvalidDataException($"{location} is driven by another signal.");
         JsonElement value;
@@ -29,9 +30,10 @@ internal sealed class ParameterImport
         }
         else
         {
+            bool number = Primitive.Get(node.NativeType).Parameters[key].Type == Core.SignalKind.Number;
             if (!decimal.TryParse((string?)pin.Attribute("Def"), NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out var seconds) || seconds <= 0)
-                throw new InvalidDataException($"Missing or invalid duration at {location}.");
+                    CultureInfo.InvariantCulture, out var seconds) || !number && seconds <= 0)
+                throw new InvalidDataException($"Missing or invalid {(number ? "number" : "duration")} at {location}.");
             value = JsonSerializer.SerializeToElement(seconds);
         }
 
