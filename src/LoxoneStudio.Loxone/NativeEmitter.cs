@@ -7,7 +7,8 @@ namespace LoxoneStudio.Loxone;
 
 internal static class NativeEmitter
 {
-    internal static void Emit(XElement page, ProjectIndex index, PageGraph graph, HashSet<string> changed)
+    internal static void Emit(XElement page, ProjectIndex index, PageGraph graph, HashSet<string> changed,
+        Action<NativeNode, string, XElement>? readSetting = null)
     {
         var call = graph.Instance;
         var objects = page.Elements("C").ToLookup(o => Attribute(o, "Type"));
@@ -83,6 +84,7 @@ internal static class NativeEmitter
             foreach (var (key, value) in block.Settings)
             {
                 var pin = Pin(node, key);
+                if (prior != null) readSetting?.Invoke(block, key, pin);
                 if (key == "Remanence") pin.SetAttributeValue("Inv", value.GetBoolean() ? "true" : null);
                 else pin.SetAttributeValue("Def", XmlConvert.ToString(value.GetDecimal()));
             }

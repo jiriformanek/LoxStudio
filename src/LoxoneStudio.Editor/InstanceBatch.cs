@@ -77,7 +77,10 @@ internal sealed class InstanceBatch
         if (!Rows.Any(r => r.Selected)) throw new InvalidDataException("Select at least one page.");
         var value = BlueprintDocument.Value(text, Graph.Parameters[key].Type);
         foreach (var row in Rows.Where(r => r.Selected))
+        {
+            row.MatchIssue = null;
             row.Values[key] = value.ValueKind == JsonValueKind.Undefined ? "" : value.GetRawText();
+        }
     }
 
     public IReadOnlyList<PickRow> Options(Row row, string key, bool input) =>
@@ -89,22 +92,31 @@ internal sealed class InstanceBatch
         row.MatchIssue = null;
     }
 
-    public (int Matched, int Skipped, string? Reason) MatchSelected()
+    public (int Matched, int Skipped, string? Reason) MatchSelected(bool importSettings = false)
     {
         if (Source == null) throw new InvalidDataException("Load a Config project first.");
         int matched = 0, skipped = 0;
         string? reason = null;
         foreach (var row in Rows.Where(r => r.Selected))
         {
-            if (!row.Unbound) { skipped++; continue; }
+            if (!row.Unbound && !importSettings) { skipped++; continue; }
             try
             {
-                var match = WiringMatcher.Match(Source, draft, row.Call);
-                foreach (var (key, binding) in match.Outputs)
-                    if (!Options(row, key, false).Any(o => o.Enabled && o.Option?.Binding == binding))
-                        throw new InvalidDataException($"Output {key} is reserved by another instance.");
-                foreach (var pair in match.Inputs) row.Call.Inputs.Add(pair.Key, pair.Value);
-                foreach (var pair in match.Outputs) row.Call.Outputs.Add(pair.Key, pair.Value);
+                var match = importSettings
+                    ? WiringMatcher.Import(Source, draft, row.Call with { Args = ReadValues(row) })
+                    : WiringMatcher.Match(Source, draft, row.Call);
+                if (row.Unbound)
+                {
+                    foreach (var (key, binding) in match.Outputs)
+                        if (!Options(row, key, false).Any(o => o.Enabled && o.Option?.Binding == binding))
+                            throw new InvalidDataException($"Output {key} is reserved by another instance.");
+                    foreach (var pair in match.Inputs) row.Call.Inputs.Add(pair.Key, pair.Value);
+                    foreach (var pair in match.Outputs) row.Call.Outputs.Add(pair.Key, pair.Value);
+                }
+                if (importSettings)
+                    foreach (var (key, value) in match.Args)
+                        if (string.IsNullOrWhiteSpace(row.Values.GetValueOrDefault(key)))
+                            row.Values[key] = value.GetRawText();
                 row.MatchIssue = null;
                 matched++;
             }
@@ -138,22 +150,32 @@ internal sealed class InstanceBatch
         return null;
     }
 
+    private Dictionary<string, JsonElement> ReadValues(Row row)
+    {
+        var args = new Dictionary<string, JsonElement>(row.Call.Args);
+        foreach (var (key, parameter) in Graph.Parameters)
+        {
+            JsonElement value;
+            try { value = BlueprintDocument.Value(row.Values.GetValueOrDefault(key, ""), parameter.Type); }
+            catch (InvalidDataException ex) { throw new InvalidDataException($"{key} — {ex.Message}", ex); }
+            if (value.ValueKind == JsonValueKind.Undefined) args.Remove(key);
+            else args[key] = value;
+        }
+        return args;
+    }
+
     // Missing bindings and required values can be saved as drafts. Malformed
     // values cannot be represented in typed JSON and must be fixed first.
     public SubgraphProgram Prepare()
     {
         foreach (var row in Rows)
-            foreach (var (key, parameter) in Graph.Parameters)
-            {
-                JsonElement value;
-                try { value = BlueprintDocument.Value(row.Values.GetValueOrDefault(key, ""), parameter.Type); }
-                catch (InvalidDataException ex)
-                {
-                    throw new InvalidDataException($"Page {row.Call.Page} / {key} — {ex.Message}", ex);
-                }
-                if (value.ValueKind == JsonValueKind.Undefined) row.Call.Args.Remove(key);
-                else row.Call.Args[key] = value;
-            }
+        {
+            Dictionary<string, JsonElement> args;
+            try { args = ReadValues(row); }
+            catch (InvalidDataException ex) { throw new InvalidDataException($"Page {row.Call.Page} / {ex.Message}", ex); }
+            row.Call.Args.Clear();
+            foreach (var pair in args) row.Call.Args.Add(pair.Key, pair.Value);
+        }
         return draft;
     }
 }

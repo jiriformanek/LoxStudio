@@ -29,6 +29,59 @@ public class SubgraphTests
 
     private static NativeProject Source(string text = Template) => NativeProject.Parse(Encoding.UTF8.GetBytes(text));
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ImportTracesDurationAndRemanenceAcrossNestedCalls(bool remember)
+    {
+        var program = Example();
+        var pulse = program.Functions["Pulse"];
+        var activity = program.Functions["AnyActivity"];
+        pulse.Parameters["retain"] = new(SignalKind.Boolean, JsonSerializer.SerializeToElement(false));
+        pulse.Nodes["timer"].Args["Remanence"] = JsonSerializer.SerializeToElement("$retain");
+        activity.Parameters["persist"] = new(SignalKind.Boolean, JsonSerializer.SerializeToElement(!remember));
+        activity.Nodes["b"].Args["retain"] = JsonSerializer.SerializeToElement("$persist");
+        var call = program.Instances.Single();
+        call.Args["persist"] = JsonSerializer.SerializeToElement(remember);
+        call.Args["hold"] = JsonSerializer.SerializeToElement(0.375m);
+        var source = SubgraphCompiler.Compile(Source(), program).Project;
+        var empty = call with { Args = [] };
+        var recovered = WiringMatcher.Import(source, program, empty);
+        Assert.Equal(0.375m, recovered.Args["hold"].GetDecimal());
+        Assert.Equal(remember, recovered.Args["persist"].GetBoolean());
+        Assert.Empty(empty.Args);
+        var rebuilt = SubgraphCompiler.Compile(source, program with { Instances = [recovered] }).Project;
+        Assert.True(source.ToBytes().AsSpan().SequenceEqual(rebuilt.ToBytes()));
+    }
+
+    [Fact]
+    public void ImportRefusesConflictingSharedTimersAndChangedFixedValues()
+    {
+        var program = Example();
+        var source = SubgraphCompiler.Compile(Source(), program).Project;
+        var call = program.Instances.Single() with { Args = [] };
+        var first = program.Functions["AnyActivity"].Nodes["a"];
+        first.Args["seconds"] = JsonSerializer.SerializeToElement("$hold");
+        var conflict = Assert.Throws<InvalidDataException>(() => WiringMatcher.Import(source, program, call));
+        Assert.Contains("conflicting values for hold", conflict.Message);
+        first.Args["seconds"] = JsonSerializer.SerializeToElement(2);
+        var mismatch = Assert.Throws<InvalidDataException>(() => WiringMatcher.Import(source, program, call));
+        Assert.Contains("fixed value", mismatch.Message);
+        Assert.Empty(call.Args);
+    }
+
+    [Fact]
+    public void ImportRejectsPartialBindingsAndAmbiguousWiring()
+    {
+        var program = Example();
+        var source = SubgraphCompiler.Compile(Source(), program).Project;
+        var call = program.Instances.Single() with { Args = [], Outputs = [] };
+        Assert.Throws<InvalidDataException>(() => WiringMatcher.Import(source, program, call));
+        var ambiguous = Assert.Throws<InvalidDataException>(() =>
+            WiringMatcher.Import(source, program, call with { Inputs = [] }));
+        Assert.Contains("No unique wiring match", ambiguous.Message);
+    }
+
     [Fact]
     public void CompilesNestedCallsWithIndependentDefaultsWithoutALightingController()
     {

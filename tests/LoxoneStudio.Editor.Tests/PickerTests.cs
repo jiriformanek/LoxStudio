@@ -113,6 +113,43 @@ public class PickerTests
     }
 
     [SampleFact]
+    public void ImportRecoversWiringAndOverridesWithoutChangingDefaultsOrUserEdits()
+    {
+        var source = NativeProject.Load(Environment.GetEnvironmentVariable("LOXONESTUDIO_SAMPLE")!);
+        var program = SubgraphProgram.Load(Path.Combine(AppContext.BaseDirectory, "lighting.json"));
+        var doc = new BlueprintDocument(program with { Instances = [] });
+        var batch = new InstanceBatch(doc, source);
+        batch.Add(["103", "202", "107"]);
+        batch.Rows[0].Values["timeout"] = "480";
+        var result = batch.MatchSelected(importSettings: true);
+        Assert.Equal(1, result.Matched);
+        Assert.Equal(2, result.Skipped);
+        Assert.Contains("timeout", result.Reason);
+        Assert.True(batch.Rows[0].Unbound);
+        Assert.Equal("480", batch.Rows[0].Values["timeout"]);
+        Assert.True(batch.Rows[2].Unbound);
+        Assert.Empty(batch.Rows[2].Values);
+        Assert.Equal("300", batch.Rows[1].Values["timeout"]);
+        Assert.Equal("0.5", batch.Rows[1].Values["startDelay"]);
+        Assert.Equal(2, batch.Rows[1].Values.Count);
+        foreach (var row in batch.Rows) row.Selected = row.Call.Page == "107";
+        batch.RemoveSelected();
+        foreach (var row in batch.Rows) row.Selected = true;
+        batch.SetSelected("timeout", "");
+        var retry = batch.MatchSelected(importSettings: true);
+        Assert.True(retry.Matched == 2, retry.Reason);
+        Assert.Equal("600", Assert.Single(batch.Rows[0].Values).Value);
+        Assert.Equal("300", batch.Rows[1].Values["timeout"]);
+        Assert.Empty(doc.Program.Instances);
+        doc.Change(() => doc.ReplaceInstances(batch.Prepare()));
+        var expected = SubgraphCompiler.Compile(source, program).Project.ToBytes();
+        var actual = SubgraphCompiler.Compile(source, doc.Program).Project.ToBytes();
+        Assert.True(expected.AsSpan().SequenceEqual(actual));
+        doc.History(false);
+        Assert.Empty(doc.Program.Instances);
+    }
+
+    [SampleFact]
     public void EmptyRowsRecoverOnlyUnambiguousBindingsAndReproduceTheExampleExport()
     {
         var source = NativeProject.Load(Environment.GetEnvironmentVariable("LOXONESTUDIO_SAMPLE")!);

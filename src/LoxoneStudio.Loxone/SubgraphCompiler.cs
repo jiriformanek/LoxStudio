@@ -41,7 +41,14 @@ public static class SubgraphCompiler
         return pages;
     }
 
-    private sealed class Builder(SubgraphProgram program)
+    // Trace only during import. Each forwarded argument keeps the name of its
+    // top-level parameter. Constants and nested defaults have no such source.
+    internal static PageGraph TraceParameters(SubgraphProgram program, PageCall call,
+        Dictionary<(string Path, string Setting), string> origins) =>
+        new Builder(program, origins).Expand(call);
+
+    private sealed class Builder(SubgraphProgram program,
+        Dictionary<(string Path, string Setting), string>? origins = null)
     {
         // Bound specialization before expanding the resulting Core functions.
         private int remaining = 100_000;
@@ -95,6 +102,11 @@ public static class SubgraphCompiler
                         if (!values.TryGetValue(param, out var value))
                             throw new InvalidDataException($"Unknown parameter ${param} at {child}.{arg}.");
                         passed.Add(arg, value);
+                        if (origins != null)
+                        {
+                            string? origin = path == "root" ? param : origins.GetValueOrDefault((path, param));
+                            if (origin != null) origins.Add((child, arg), origin);
+                        }
                     }
                     else passed.Add(arg, expression);
                 }

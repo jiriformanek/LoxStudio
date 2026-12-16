@@ -67,6 +67,14 @@ The compiler can retarget references for digital and voltage inputs, Tree sensor
 
 When replacing a lamp, the compiler detaches the old actuator and connects the new one in the exported file. It rejects shared input references with unrelated consumers, outputs already driven elsewhere and duplicate explicit assignments. Compile from the original project for each revision.
 
+## Import settings from existing pages
+
+**Instances → Import from Config** uses the current function as a template. Start with empty bindings or a complete set that identifies the existing references. The importer skips partial sets. If two inputs have identical wiring, choose the channels manually and retry. The compiler tests each row against a private copy of its page. Adding a block, changing a reference or changing a connection disqualifies that row.
+
+The importer traces `Delay`, `Time` and explicit `Remanence` arguments through nested calls back to the corresponding top-level parameters. When two timers use `$timerPulse`, their existing pulse lengths must agree. Fixed arguments and nested defaults must already match. If an explicit row override conflicts with Config, the row stays untouched. Clear that override and retry to accept the Config value.
+
+Use **Match wiring** if you intend to set the timings yourself. Both actions read the snapshot loaded in the editor. Neither writes to the original project.
+
 ## Existing blocks and identity
 
 Compile from your original template when changing graph structure. Unselected blocks are retained. The compiler does not remove obsolete nodes left by an earlier export.

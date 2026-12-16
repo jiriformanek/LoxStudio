@@ -62,6 +62,13 @@ public partial class InstanceTable : Window
         });
         Clear.Click += (_, _) => Try(() => SetValues(""));
         Remove.Click += (_, _) => { batch.RemoveSelected(); Rebuild(); };
+        Import.Click += (_, _) => Try(() =>
+        {
+            var result = batch.MatchSelected(importSettings: true);
+            Rebuild();
+            Notice($"Imported {result.Matched}   ·   Skipped {result.Skipped}   " +
+                (result.Reason ?? "Values matching the function defaults stay inherited."), result.Reason == null ? Mint : Amber);
+        });
         Match.Click += (_, _) => Try(() =>
         {
             var result = batch.MatchSelected();
@@ -178,6 +185,7 @@ public partial class InstanceTable : Window
         all.IsChecked = count == 0 ? false : count == checks.Count ? true : null;
         Remove.IsEnabled = Set.IsEnabled = Clear.IsEnabled = count > 0;
         Match.IsEnabled = batch.Source != null && checks.Keys.Any(r => r.Selected && r.Unbound && batch.CanBind(r));
+        Import.IsEnabled = batch.Source != null && checks.Keys.Any(r => r.Selected && batch.CanBind(r));
     }
 
     private void UpdateRow(InstanceBatch.Row row)
@@ -188,8 +196,12 @@ public partial class InstanceTable : Window
         var state = states[row];
         state.Text = issues.Count == 0 ? "Filled" : $"{issues.Count} to fix";
         state.ToolTip = issues.Count == 0 ? "Use Check all to verify the program" : string.Join("\n", issues);
-        if (row.MatchIssue != null) state.ToolTip = row.MatchIssue + "\n" + state.ToolTip;
-        state.Foreground = Ink(issues.Count == 0 ? Mint : Amber);
+        if (row.MatchIssue != null)
+        {
+            state.Text = "Skipped";
+            state.ToolTip = row.MatchIssue + "\n" + state.ToolTip;
+        }
+        state.Foreground = Ink(issues.Count == 0 && row.MatchIssue == null ? Mint : Amber);
         state.Tag = issues.Count;
     }
 
@@ -286,6 +298,7 @@ public partial class InstanceTable : Window
         field.TextChanged += (_, _) =>
         {
             row.Values[key] = field.Text;
+            row.MatchIssue = null;
             Sync();
             UpdateRow(row);
             UpdateSummary();

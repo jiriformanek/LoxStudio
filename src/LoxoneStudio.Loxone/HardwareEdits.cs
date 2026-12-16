@@ -9,7 +9,8 @@ internal sealed class HardwareEdits(NativeProject source)
     internal Dictionary<string, Action<XElement>> Connectors { get; } = [];
     private readonly HashSet<string> outputs = [];
 
-    public Action<XElement> Prepare(string pageId, PageGraph graph)
+    public Action<XElement> Prepare(string pageId, PageGraph graph,
+        Action<NativeNode, string, XElement>? readSetting = null)
     {
         var call = graph.Instance;
         var edits = new List<Action<XElement>>();
@@ -23,7 +24,7 @@ internal sealed class HardwareEdits(NativeProject source)
         return page =>
         {
             foreach (var edit in edits) edit(page);
-            NativeEmitter.Emit(page, source.Index, graph, changed);
+            NativeEmitter.Emit(page, source.Index, graph, changed, readSetting);
         };
 
         void Plan(string name, Binding binding, bool input)

@@ -7,11 +7,19 @@ namespace LoxoneStudio.Loxone;
 /// <summary>Recover existing page bindings only when native emission proves the wiring stays identical.</summary>
 public static class WiringMatcher
 {
-    public static PageCall Match(NativeProject source, SubgraphProgram program, PageCall call)
+    public static PageCall Match(NativeProject source, SubgraphProgram program, PageCall call) =>
+        Resolve(source, program, call, null);
+
+    /// <summary>Recover missing overrides while preserving explicit values and existing bindings.</summary>
+    public static PageCall Import(NativeProject source, SubgraphProgram program, PageCall call) =>
+        Resolve(source, program, call, new ParameterImport());
+
+    private static PageCall Resolve(NativeProject source, SubgraphProgram program, PageCall call, ParameterImport? settings)
     {
         if (source.Index.FormatVersion != "285" || source.Index.Problems.Count != 0)
             throw new InvalidDataException("A valid native project in format 285 is required.");
-        if (call.Inputs.Count != 0 || call.Outputs.Count != 0)
+        bool unbound = call.Inputs.Count == 0 && call.Outputs.Count == 0;
+        if (!unbound && settings == null)
             throw new InvalidDataException("Only empty bindings can be matched.");
         var pages = source.Index.Pages.Where(p => p.Title == call.Page).ToArray();
         if (pages.Length != 1) throw new InvalidDataException("Expected a single Config page.");
@@ -25,15 +33,16 @@ public static class WiringMatcher
         // matched before the user assigns its required parameter values.
         var probe = call with
         {
-            Inputs = definition.Inputs.Keys.ToDictionary(k => k, _ => new Binding("Probe", "AQ")),
-            Outputs = definition.Outputs.Keys.ToDictionary(k => k, _ => new Binding("Probe", "AI")),
+            Inputs = unbound ? definition.Inputs.Keys.ToDictionary(k => k, _ => new Binding("Probe", "AQ")) : call.Inputs,
+            Outputs = unbound ? definition.Outputs.Keys.ToDictionary(k => k, _ => new Binding("Probe", "AI")) : call.Outputs,
             Args = new(call.Args)
         };
         foreach (var (key, p) in definition.Parameters)
             if (p.Default.ValueKind == JsonValueKind.Undefined && !probe.Args.ContainsKey(key))
                 probe.Args.Add(key, p.Type == SignalKind.Boolean ?
                     JsonSerializer.SerializeToElement(false) : JsonSerializer.SerializeToElement(1));
-        var graph = SubgraphCompiler.Preview(program with { Instances = [probe] }).Single();
+        var graph = settings == null ? SubgraphCompiler.Preview(program with { Instances = [probe] }).Single()
+            : SubgraphCompiler.TraceParameters(program, probe, settings.Origins);
         var types = graph.Blocks.ToDictionary(b => b.Path, b => b.NativeType);
         var objects = source.Index.Objects;
         var catalog = source.Hardware;
@@ -78,18 +87,19 @@ public static class WiringMatcher
             return bound;
         }
 
-        var resolved = call with { Inputs = Resolve(true), Outputs = Resolve(false) };
+        var resolved = unbound ? call with { Inputs = Resolve(true), Outputs = Resolve(false) } : call;
         var edits = new HardwareEdits(source);
-        var emit = edits.Prepare(pageId, graph with { Instance = resolved });
+        var emit = edits.Prepare(pageId, graph with { Instance = resolved }, settings == null ? null : settings.Observe);
         var copy = source.CopyPage(pageId);
+        static IEnumerable<string?> References(XElement page) => page.Elements("C").Select(c => (string?)c.Attribute("Ref"));
         static IEnumerable<(string?, string?)> Drivers(XElement page) => page.Descendants("Co")
             .SelectMany(c => c.Elements("In").Select(i => ((string?)c.Attribute("U"), (string?)i.Attribute("Input"))));
         var previous = Drivers(copy).ToArray();
-        int count = copy.Elements("C").Count();
+        var references = References(copy).ToArray();
         emit(copy);
-        if (edits.Connectors.Count != 0 || copy.Elements("C").Count() != count ||
+        if (edits.Connectors.Count != 0 || !references.SequenceEqual(References(copy)) ||
             !previous.SequenceEqual(Drivers(copy)))
             throw new InvalidDataException("The graph would change native wiring. Bind this page manually.");
-        return resolved;
+        return settings == null ? resolved : settings.Complete(resolved, definition);
     }
 }

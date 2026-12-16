@@ -192,6 +192,8 @@ public class InstanceTests
         Assert.Equal("4 pages   ·   1 incomplete", table.Summary.Text);
         Assert.Equal(4, table.Rows.Children.Count);
         Assert.True(table.Set.IsEnabled);
+        Assert.True(table.Import.IsEnabled);
+        Assert.False(table.Match.IsEnabled);
         if (Environment.GetEnvironmentVariable("LOXONESTUDIO_INSTANCES_PREVIEW") is { Length: > 0 } path)
         {
             var bitmap = new RenderTargetBitmap(1935, 915, 144, 144, PixelFormats.Pbgra32);
@@ -201,6 +203,9 @@ public class InstanceTests
             using var stream = File.Open(path, FileMode.Create, FileAccess.Write);
             encoder.Save(stream);
         }
+        table.Import.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Contains("Skipped 2", table.Message.Text);
+        Assert.Equal("300", batch.Rows[1].Values["timeout"]);
         table.SetValues("480");
         Assert.Equal("480", batch.Rows[1].Values["timeout"]);
         Assert.Equal("480", batch.Rows[2].Values["timeout"]);

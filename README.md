@@ -27,11 +27,12 @@ For a new function, choose a name in **Details**. Add inputs, outputs and parame
 
 1. Click **Load project**, choose your original `.Loxone` file and open a function. Click **Instances** next to **Add node**. The table uses the ports and parameters of the current function.
 2. Click **Add pages** to search and select several unused Config pages. Each new row starts with empty bindings and inherits the function defaults. Without a project you can enter one page title per line and bind hardware later.
-3. Click any input or output cell to pick a physical or virtual channel. For rooms that already implement the function, select empty rows and try **Match wiring**. It checks existing references and simulates compilation on a copy of each page. It fills a row only when every port matches uniquely and the native connections stay unchanged. It skips partially bound rows. Hover over the row status to see why a match failed.
-4. Enter timings and other parameters separately. Matching reads wiring only. To change several rows together, select them, click a parameter header, enter a value and choose **Set value**. **Clear override** restores the shared default or marks a required value as missing.
-5. **Check all** validates the whole program in memory, including hardware when a project is loaded. **Apply changes** updates the blueprint in one undo step. You can save incomplete drafts. **Cancel** discards the table edits. **Remove selected** removes calls from the blueprint and leaves the original Config pages intact.
+3. If the rooms already implement your function, select the rows and click **Import from Config**. It recovers wiring and timer settings from the loaded project. Only required values and differences from the function defaults become new overrides. Existing overrides are preserved. Hover over **Skipped** for the reason a room could not be imported.
+4. To recover just the connections, click **Match wiring** on rows with empty bindings. For manual selection, click any input or output cell to pick a physical or virtual channel.
+5. To change several rows together, select them, click a parameter header, enter a value and choose **Set value**. **Clear override** restores the shared default or marks a required value as missing.
+6. **Check all** validates the whole program in memory, including hardware when a project is loaded. **Apply changes** updates the blueprint in one undo step. You can save incomplete drafts. **Cancel** discards the table edits. **Remove selected** removes calls from the blueprint and leaves the original Config pages intact.
 
-To try matching from scratch in the example, remove the two calls in the table, add 103 and 202 again, then click **Match wiring**. Set `timeout` to 600 on 103 and 300 on 202. Set `startDelay` to 0.5 on 202. Run **Check all** before applying.
+To try the import with the original project and the RoomLight example, remove both calls in the table, add 103 and 202 again, then click **Import from Config**. You should see timeouts of 600 and 300 seconds, with a 0.5-second start delay on 202. Run **Check all** before applying.
 
 ## Bind hardware visually
 
