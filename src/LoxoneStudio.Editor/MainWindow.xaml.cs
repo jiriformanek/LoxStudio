@@ -57,6 +57,17 @@ public partial class MainWindow : Window
         Surface.Select = id => Safe(() => Pick(id, wire: Surface.SelectedTarget));
         Surface.OpenCall = id => Safe(() => Switch(id));
         Surface.Hint = s => Say(s);
+        Instances.Click += (_, _) => Safe(() =>
+        {
+            Flush();
+            var batch = new InstanceBatch(doc, original);
+            var dialog = new InstanceTable(this, batch);
+            if (dialog.ShowDialog() != true) return;
+            var draft = batch.Prepare();
+            if (doc.Program.ToJson().AsSpan().SequenceEqual(draft.ToJson())) return;
+            Edit(() => doc.ReplaceInstances(draft), true);
+            Say($"Applied {batch.Rows.Count} instances of {doc.Active}. Ctrl+Z undoes the entire batch.", Mint);
+        });
         Surface.PreviewMouseDown += (_, e) =>
         {
             // Resolve pending renames before the canvas looks up pin paths.

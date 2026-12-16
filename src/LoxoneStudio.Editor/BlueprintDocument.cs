@@ -133,6 +133,12 @@ internal sealed class BlueprintDocument
         Program = Program with { Instances = pages };
     }
 
+    public void ReplaceInstances(SubgraphProgram draft)
+    {
+        var copy = SubgraphProgram.Parse(draft.ToJson());
+        Program = Program with { Instances = copy.Instances };
+    }
+
     public void Move(string id, NodePosition pos)
     {
         var layout = Graph.Layout ?? [];

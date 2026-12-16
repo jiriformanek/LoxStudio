@@ -39,6 +39,9 @@ public sealed partial class NativeProject
 
     public byte[] ToBytes() => (byte[])bytes.Clone();
 
+    internal XElement CopyPage(string pageId) => new(root.Descendants("C").Single(e =>
+        (string?)e.Attribute("Type") == "Page" && (string?)e.Attribute("U") == pageId));
+
     public void ExportNew(string path)
     {
         // CreateNew also protects the original when the target is an alias.

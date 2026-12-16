@@ -16,7 +16,7 @@ public class PickerTests
     // Use the real dialog's visual tree without showing a window, focusing controls
     // or reading the desktop. Only the fictional project can produce a preview.
     [Fact]
-    public void RendersVirtualRowsAndHonorsFilteringAndAvailability()
+    public void RendersEditorDialogsAndChecksFilterAndBulkEditState()
     {
         Exception? error = null;
         var thread = new Thread(() =>
@@ -100,6 +100,7 @@ public class PickerTests
         Assert.DoesNotContain(busy, picker.Items.Items.Cast<PickRow>());
         picker.ActiveFilter = "Non-virtual";
         Assert.Equal("Actor", Assert.Single(picker.Items.Items.Cast<PickRow>()).Kind);
+        InstanceTests.RenderTable();
     }
 
     private sealed class SampleFactAttribute : FactAttribute
@@ -109,6 +110,80 @@ public class PickerTests
             if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LOXONESTUDIO_SAMPLE")))
                 Skip = "Set LOXONESTUDIO_SAMPLE to run the private integration test.";
         }
+    }
+
+    [SampleFact]
+    public void EmptyRowsRecoverOnlyUnambiguousBindingsAndReproduceTheExampleExport()
+    {
+        var source = NativeProject.Load(Environment.GetEnvironmentVariable("LOXONESTUDIO_SAMPLE")!);
+        var program = SubgraphProgram.Load(Path.Combine(AppContext.BaseDirectory, "lighting.json"));
+        var doc = new BlueprintDocument(program with { Instances = [] });
+        var batch = new InstanceBatch(doc, source);
+        batch.Add(["103", "202", "107"]);
+        var result = batch.MatchSelected();
+        Assert.True(result.Matched == 2, result.Reason);
+        Assert.Equal(1, result.Skipped);
+        Assert.True(batch.Rows[2].Unbound);
+        Assert.NotNull(batch.Rows[2].MatchIssue);
+        Assert.Equal("Q", batch.Rows[1].Call.Inputs["motion"].Pin);
+        foreach (var row in batch.Rows.Take(2))
+        {
+            Assert.Empty(row.Values);
+            Assert.Equal("Required", batch.ParameterIssue(row, "timeout"));
+            Assert.All(row.Call.Inputs.Values.Concat(row.Call.Outputs.Values), b => Assert.NotNull(b.Id));
+        }
+        Assert.Equal(3, batch.MatchSelected().Skipped);
+        foreach (var row in batch.Rows) row.Selected = row.Call.Page == "107";
+        batch.RemoveSelected();
+        batch.Rows[0].Values["timeout"] = "600";
+        batch.Rows[1].Values["timeout"] = "300";
+        batch.Rows[1].Values["startDelay"] = "0.5";
+        var expected = SubgraphCompiler.Compile(source, program).Project.ToBytes();
+        var actual = SubgraphCompiler.Compile(source, batch.Prepare()).Project.ToBytes();
+        Assert.True(expected.AsSpan().SequenceEqual(actual));
+        Assert.Empty(doc.Program.Instances);
+    }
+
+    [SampleFact]
+    public void MatchingRejectsChangedInternalWiresEvenWhenBoundaryPinsMatch()
+    {
+        var source = NativeProject.Load(Environment.GetEnvironmentVariable("LOXONESTUDIO_SAMPLE")!);
+        var program = SubgraphProgram.Load(Path.Combine(AppContext.BaseDirectory, "lighting.json"));
+        var room = program.Functions["RoomLight"];
+        program.Functions["RoomLight"] = room with
+        {
+            Wires = room.Wires.Select(w => w.To == "timeout.in.Reset" ? w with { From = "pulse.out.Q" } : w).ToArray()
+        };
+        var error = Assert.Throws<InvalidDataException>(() =>
+            WiringMatcher.Match(source, program, new PageCall("103", "RoomLight", [], [])));
+        Assert.Contains("wiring", error.Message);
+    }
+
+    [SampleFact]
+    public void BatchTimingChangesOnlyTheTwoNativeTimeoutsAndUndoRestoresTheExport()
+    {
+        var source = NativeProject.Load(Environment.GetEnvironmentVariable("LOXONESTUDIO_SAMPLE")!);
+        var doc = new BlueprintDocument(SubgraphProgram.Load(Path.Combine(AppContext.BaseDirectory, "lighting.json")));
+        var batch = new InstanceBatch(doc, source);
+        var original = SubgraphCompiler.Compile(source, doc.Program).Project;
+        Assert.All(batch.Rows, row =>
+        {
+            Assert.NotNull(batch.Current(row, "button", true));
+            Assert.NotNull(batch.Current(row, "motion", true));
+            Assert.NotNull(batch.Current(row, "lamp", false));
+            row.Selected = true;
+        });
+        Assert.True(original.ToBytes().AsSpan().SequenceEqual(SubgraphCompiler.Compile(source, batch.Prepare()).Project.ToBytes()));
+        batch.SetSelected("timeout", "480");
+        doc.Change(() => doc.ReplaceInstances(batch.Prepare()));
+        var result = SubgraphCompiler.Compile(source, doc.Program).Project;
+        var changed = result.Index.Connectors.Values.Where(c => c != original.Index.Connectors[c.Id]).ToArray();
+        Assert.Equal(new[] { "Off 103", "Off 202" }, changed.Select(c => result.Index.Objects[c.ObjectId].Title).Order());
+        Assert.All(changed, c => Assert.Equal("480", c.DefaultValue));
+        Assert.Equal(original.Index.Connections.Select(c => (c.Source.Id, c.Target.Id)),
+            result.Index.Connections.Select(c => (c.Source.Id, c.Target.Id)));
+        doc.History(false);
+        Assert.True(original.ToBytes().AsSpan().SequenceEqual(SubgraphCompiler.Compile(source, doc.Program).Project.ToBytes()));
     }
 
     [SampleFact]

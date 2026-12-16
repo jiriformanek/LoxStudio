@@ -21,6 +21,18 @@ The editor opens an untitled copy of [RoomLight](examples/lighting.json). Use **
 
 For a new function, choose a name in **Details**. Add inputs, outputs and parameters, connect the blocks, then add a page instance or call it from an existing function. See [the subgraph guide](SUBGRAPHS.md) for native matching rules and the supported blocks.
 
+## Manage multiple rooms
+
+![Page instances for RoomLight with fictional device names](docs/page-instances.png)
+
+1. Click **Load project**, choose your original `.Loxone` file and open a function. Click **Instances** next to **Add node**. The table uses the ports and parameters of the current function.
+2. Click **Add pages** to search and select several unused Config pages. Each new row starts with empty bindings and inherits the function defaults. Without a project you can enter one page title per line and bind hardware later.
+3. Click any input or output cell to pick a physical or virtual channel. For rooms that already implement the function, select empty rows and try **Match wiring**. It checks existing references and simulates compilation on a copy of each page. It fills a row only when every port matches uniquely and the native connections stay unchanged. It skips partially bound rows. Hover over the row status to see why a match failed.
+4. Enter timings and other parameters separately. Matching reads wiring only. To change several rows together, select them, click a parameter header, enter a value and choose **Set value**. **Clear override** restores the shared default or marks a required value as missing.
+5. **Check all** validates the whole program in memory, including hardware when a project is loaded. **Apply changes** updates the blueprint in one undo step. You can save incomplete drafts. **Cancel** discards the table edits. **Remove selected** removes calls from the blueprint and leaves the original Config pages intact.
+
+To try matching from scratch in the example, remove the two calls in the table, add 103 and 202 again, then click **Match wiring**. Set `timeout` to 600 on 103 and 300 on 202. Set `startDelay` to 0.5 on 202. Run **Check all** before applying.
+
 ## Bind hardware visually
 
 ![RoomLight virtual output picker using fictional device names](docs/hardware-picker.png)
@@ -33,7 +45,7 @@ For a new function, choose a name in **Details**. Add inputs, outputs and parame
 
 You can also start the editor with both files, for example `dotnet run --project ./src/LoxoneStudio.Editor -- ./examples/lighting.json ./Sample/house.Loxone`. Opening a named JSON file makes **Save** update that file. Use **Save as** for a private copy. The JSON stores device and reference IDs. The source path, protocol commands and credentials stay outside the blueprint.
 
-The Windows test suite renders the picker offscreen with fictional channel names. To refresh the preview, set `$env:LOXONESTUDIO_PICKER_PREVIEW = "$PWD/docs/hardware-picker.png"` before running `./test.ps1`. The optional private project test exercises selection, undo, save, reopen and compilation without rendering any private device names.
+The Windows test suite renders both dialogs offscreen with fictional channel names. Set `LOXONESTUDIO_PICKER_PREVIEW` or `LOXONESTUDIO_INSTANCES_PREVIEW` to an absolute PNG path before running `./test.ps1` to refresh a preview. The optional private project tests exercise selection, matching, bulk edits, undo, save, reopen and compilation without rendering any private device names.
 
 ## Try it
 

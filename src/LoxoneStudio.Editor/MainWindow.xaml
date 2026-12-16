@@ -45,6 +45,7 @@
         <Border Background="#161A21" BorderBrush="#303540" BorderThickness="0,0,0,1">
           <DockPanel Margin="16,0,12,0">
             <Button x:Name="AddNode" Content="＋  Add node" Background="#28333F" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#72E3C5"/>
+            <Button x:Name="Instances" Content="Instances" Background="#252D39" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="Manage pages, hardware and parameter overrides for this function"/>
             <TextBlock x:Name="Trail" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
           </DockPanel>
         </Border>
