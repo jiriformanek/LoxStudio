@@ -13,7 +13,7 @@
     </Grid.RowDefinitions>
     <Border BorderBrush="#303540" Background="#1B2029" BorderThickness="0,0,0,1">
       <DockPanel Margin="15,0" LastChildFill="False">
-        <StackPanel Orientation="Horizontal" Width="201">
+        <StackPanel Orientation="Horizontal" Width="178">
           <Viewbox Width="29" Height="29">
             <Canvas Width="32" Height="32">
               <Path Stroke="#66E5C5" StrokeThickness="3" Data="M 6,5 L 6,26 26,26 M 15,5 L 15,16 26,16"/>
@@ -22,8 +22,10 @@
           </Viewbox>
           <TextBlock Margin="11,0,0,0" FontSize="19" VerticalAlignment="Center" FontWeight="SemiBold">Loxone<Run Foreground="#65E6C6">Studio</Run></TextBlock>
         </StackPanel>
-        <StackPanel x:Name="Tools" Orientation="Horizontal" VerticalAlignment="Center"/>
         <StackPanel x:Name="Actions" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"/>
+        <Viewbox StretchDirection="DownOnly" VerticalAlignment="Center">
+          <StackPanel x:Name="Tools" Orientation="Horizontal"/>
+        </Viewbox>
       </DockPanel>
     </Border>
     <Grid Grid.Row="1">

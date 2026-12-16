@@ -21,6 +21,19 @@ The editor opens an untitled copy of [RoomLight](examples/lighting.json). Use **
 
 For a new function, choose a name in **Details**. Add inputs, outputs and parameters, connect the blocks, then add a page instance or call it from an existing function. See [the subgraph guide](SUBGRAPHS.md) for native matching rules and the supported blocks.
 
+## Connect to a Miniserver and upload a program
+
+The Windows editor can stage a program for the **next Miniserver restart**. This feature is experimental. It uses passive FTP and the [community-documented backup and upload format](https://github.com/discostu105/loxli/blob/main/COMMANDS.md#loxone-config). Studio does not restart the controller. Test on a spare Miniserver first.
+
+1. Use a trusted LAN or VPN. FTP sends credentials and project data in clear text. In **Miniserver**, enter the host or IPv4 address, FTP port (normally 21), user and password. **Connect** reads the latest dated ZIP in `/prog`. Check the address and project serial. Studio keeps the address, port and user in memory between dialogs and never saves the FTP password.
+2. Choose **Load server copy** to save a new private `.Loxone` file and use it for hardware bindings. This keeps your current blueprint. Review the instances and run **Validate**. Skip downloading a second local copy if your loaded project already matches exactly.
+3. Finish edits in Config and the app first. Open **Miniserver**, connect again and choose **Upload program**. Studio compiles the current blueprint including unsaved edits. Choose a new private backup ZIP path. Check the target and pages before confirming. The entire running project will be replaced at the next restart. App and user edits outside the backup can be lost.
+4. Studio saves and verifies the original ZIP, replaces only the program inside a copy, uploads a temporary file and compares the downloaded bytes. It checks for changes again before renaming the file to `/prog/sps_new.zip` and reading it back. A verified upload confirms the staged file only. Schedule a safe restart separately, then check the running project in Config.
+
+Studio supports a single configured Miniserver with format 285 and a dated backup containing `sps0.LoxCC`. It preserves companion files such as the app catalogue and permissions without regenerating them. Use Config for changes requiring an updated catalogue or access rights. Studio blocks upload on a changed backup, a pending program or detected edits in `/sys/custom`. FTP cannot lock out concurrent writers. If a transfer is interrupted, check the pending file before restarting or retrying. Keep the original ZIP and downloaded project private for recovery.
+
+The tests exercise compilation with a local sample and upload to a loopback FTP simulator. Hardware activation remains unverified.
+
 ## Manage multiple rooms
 
 ![Page instances for RoomLight with fictional device names](docs/page-instances.png)
@@ -111,6 +124,6 @@ The original `compile-lighting` command still accepts [room-light.json](examples
 
 The XML adapter retains the complete UTF-8 document, including device commands, virtual I/O, Modbus settings, opaque scripting and unknown vendor data. Preserve the source in a private location. The project and its exports may contain credentials, personal information and network configuration. The sample, native files, build folder and local SDK are ignored by Git.
 
-Native export supports user-defined functions with Boolean signal ports, Boolean and Duration parameters, and the six primitives listed in [the guide](SUBGRAPHS.md). Each native page can host one top-level call containing multiple nested calls. Live variable reads and writes, variable remanence and execution sequencing are pending. The tool has no deployment command.
+Native export supports user-defined functions with Boolean signal ports, Boolean and Duration parameters, and the six primitives listed in [the guide](SUBGRAPHS.md). Each native page can host one top-level call containing multiple nested calls. Live variable reads and writes, variable remanence and execution sequencing are pending. Miniserver upload is available only in the Windows editor.
 
 See [design decisions](DESIGN.md) for the intended editor and compiler behavior.

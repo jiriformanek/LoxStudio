@@ -34,6 +34,21 @@ public class PickerTests
     {
         var app = new App();
         app.InitializeComponent();
+        var server = new MiniserverDialog(null, null, () => throw new InvalidOperationException(), new([], []));
+        var serverGrid = (Grid)server.Content;
+        serverGrid.Measure(new Size(560, 510));
+        serverGrid.Arrange(new Rect(0, 0, 560, 510));
+        serverGrid.UpdateLayout();
+        Assert.Equal("21", server.Port.Text);
+        Assert.True(server.Read.IsEnabled);
+        Assert.False(server.Send.IsEnabled);
+        Assert.False(server.LoadCopy.IsEnabled);
+        Assert.True(server.Send.ActualWidth > 100 && server.Password.ActualHeight > 20);
+        server.Host.Text = "localhost";
+        server.Password.Password = "test";
+        Assert.False(server.Send.IsEnabled);
+        server.Close();
+        Assert.Empty(server.Password.Password);
         var project = NativeProject.Parse(Encoding.UTF8.GetBytes("""
             <ControlList Version="285"><C Type="Document" U="root">
               <C Type="Page" U="floor" Title="103">

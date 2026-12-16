@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     private readonly Button projectButton;
     private NativeProject? original;
     private string? originalPath;
+    private string serverHost = "", serverUser = "", serverPort = "21";
     private const string ProjectFilter = "Loxone project (*.Loxone)|*.Loxone";
     private string? selected;
     private Member? member;
@@ -45,6 +46,8 @@ public partial class MainWindow : Window
         projectButton.Margin = new(0, 0, 10, 0);
         Btn(Actions, "Validate", Validate, icon: "\uE73E", tip: "Validate page instances  F5").Margin = new(0, 0, 12, 0);
         Btn(Actions, "Compile", Compile, "112D28", Mint, "\uE768", "Export a new Loxone project");
+        Btn(Actions, "Miniserver", Connect, Mint, "25333D", "\uE898",
+            "Download the current project or upload a compiled program").Margin = new(10, 0, 0, 0);
         Btn(ViewTools, "−", () => Surface.Zoom(.84)).FontSize = 16;
         var zoom = Label("", "CCD6E3");
         zoom.Width = 55;
@@ -229,11 +232,28 @@ public partial class MainWindow : Window
         return true;
     }
 
-    private NativeBuild BuildProject()
+    private NativeProject CheckedSource()
     {
         if (!File.ReadAllBytes(originalPath!).AsSpan().SequenceEqual(original!.ToBytes()))
             throw new InvalidDataException("The Config project changed on disk. Reload it before compiling.");
-        return SubgraphCompiler.Compile(original, doc.Program);
+        return original;
+    }
+
+    private NativeBuild BuildProject() => SubgraphCompiler.Compile(CheckedSource(), doc.Program);
+
+    private void Connect()
+    {
+        Flush();
+        var dialog = new MiniserverDialog(this, original, CheckedSource, doc.Program);
+        dialog.Host.Text = serverHost;
+        dialog.User.Text = serverUser;
+        dialog.Port.Text = serverPort;
+        dialog.ShowDialog();
+        serverHost = dialog.Host.Text;
+        serverUser = dialog.User.Text;
+        serverPort = dialog.Port.Text;
+        if (dialog.DownloadPath != null) LoadProject(dialog.DownloadPath);
+        if (dialog.UploadStatus != null) Say(dialog.UploadStatus, Mint);
     }
 
     private void Validate()
