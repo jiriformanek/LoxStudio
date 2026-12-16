@@ -50,7 +50,8 @@ public sealed record Node(string? Native = null, string? Call = null, string? La
     public Dictionary<string, JsonElement> Args { get; init; } = [];
 }
 
-public sealed record Binding(string Type, string Pin, string? Id = null);
+// Id identifies a reference on a page. DeviceId explicitly selects its hardware endpoint.
+public sealed record Binding(string Type, string Pin, string? Id = null, string? DeviceId = null);
 public sealed record PageCall(string Page, string Function, Dictionary<string, Binding> Inputs,
     Dictionary<string, Binding> Outputs)
 {

@@ -7,7 +7,7 @@ namespace LoxoneStudio.Loxone;
 
 internal static class NativeEmitter
 {
-    internal static void Emit(XElement page, ProjectIndex index, PageGraph graph)
+    internal static void Emit(XElement page, ProjectIndex index, PageGraph graph, HashSet<string> changed)
     {
         var call = graph.Instance;
         var objects = page.Elements("C").ToLookup(o => Attribute(o, "Type"));
@@ -29,6 +29,7 @@ internal static class NativeEmitter
         {
             var reference = Select(objects[input ? "InputRef" : "OutputRef"].Where(o =>
                 (binding.Id == null || Attribute(o, "U") == binding.Id) &&
+                (binding.DeviceId == null || Attribute(o, "Ref") == binding.DeviceId) &&
                 index.Objects[Attribute(o, "Ref")].Type == binding.Type), $"{name} ({binding.Type})");
             if (input && !reference.Elements("Co").Elements("In").Any())
                 throw new InvalidDataException($"Unconnected input reference {name} on page {call.Page}.");
@@ -124,6 +125,17 @@ internal static class NativeEmitter
                 (incoming[a], incoming[b]) = (incoming[b], incoming[a]);
         }
         var allowed = sources.Values.Select(p => Attribute(p, "U")).ToHashSet();
+        if (changed.Count > 0)
+        {
+            var managedPins = incoming.Keys.Select(p => Attribute(p, "U")).ToHashSet();
+            foreach (var link in index.Connections.Where(c => changed.Contains(c.Source.ObjectId) &&
+                         index.Objects[c.Source.ObjectId].Type == "InputRef"))
+            {
+                if (!managedPins.Contains(link.Target.Id))
+                    throw new InvalidDataException($"Page {call.Page} has a shared input reference. Rebinding would change unrelated wiring.");
+                allowed.Add(link.Source.Id);
+            }
+        }
         foreach (var (pin, ids) in incoming)
         {
             var old = Drivers(pin).ToList();
@@ -169,7 +181,7 @@ internal static class NativeEmitter
     private static string Attribute(XElement node, string key) => (string?)node.Attribute(key)
         ?? throw new InvalidDataException($"Missing {key} on {node.Name}.");
 
-    private static string StableId(string page, string path, string key)
+    internal static string StableId(string page, string path, string key)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"LoxoneStudio/{page}/{path}/{key}"));
         string hex = Convert.ToHexStringLower(hash);

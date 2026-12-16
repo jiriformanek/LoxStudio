@@ -6,6 +6,7 @@
     <Project Path="src/LoxoneStudio.Loxone/LoxoneStudio.Loxone.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/LoxoneStudio.Editor.Tests/LoxoneStudio.Editor.Tests.csproj" />
     <Project Path="tests/LoxoneStudio.Tests/LoxoneStudio.Tests.csproj" />
   </Folder>
 </Solution>

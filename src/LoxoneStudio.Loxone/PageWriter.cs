@@ -8,7 +8,8 @@ public sealed partial class NativeProject
 {
     // Locate boundaries using the XML reader, including when a page contains
     // nested C elements or literal markup in comments or CDATA.
-    internal NativeProject RewritePages(IReadOnlyDictionary<string, Action<XElement>> edits)
+    internal NativeProject RewritePages(IReadOnlyDictionary<string, Action<XElement>> edits,
+        IReadOnlyDictionary<string, Action<XElement>>? connectors = null)
     {
         int bom = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
         var text = Utf8.GetString(bytes, bom, bytes.Length - bom);
@@ -29,16 +30,30 @@ public sealed partial class NativeProject
         int cursor = 0, count = 0;
         while (reader.Read())
         {
-            if (reader.NodeType != XmlNodeType.Element || reader.Name != "C" ||
-                reader.GetAttribute("Type") != "Page" || reader.GetAttribute("U") is not { } id ||
-                !edits.TryGetValue(id, out var edit)) continue;
+            if (reader.NodeType != XmlNodeType.Element || reader.GetAttribute("U") is not { } id) continue;
+            var changes = reader.Name switch
+            {
+                "C" when reader.GetAttribute("Type") == "Page" => edits,
+                "Co" => connectors,
+                _ => null
+            };
+            if (changes == null || !changes.TryGetValue(id, out var edit)) continue;
+            var tag = reader.Name;
+            bool empty = reader.IsEmptyElement;
             int start = Position() - 1;
             XElement page;
             using (var subtree = reader.ReadSubtree())
                 page = XElement.Load(subtree, LoadOptions.PreserveWhitespace);
-            if (reader.NodeType != XmlNodeType.EndElement || reader.Name != "C" || text[start] != '<')
-                throw new InvalidDataException("Could not locate native page boundary.");
-            int end = text.IndexOf('>', Position()) + 1;
+            if ((!empty && reader.NodeType != XmlNodeType.EndElement) || reader.Name != tag || text[start] != '<')
+                throw new InvalidDataException("Could not locate native element boundary.");
+            int end = Position();
+            // A self-closing connector can have a quoted attribute containing '>'.
+            while (text[end] != '>')
+            {
+                if (text[end] is '\'' or '"') end = text.IndexOf(text[end], end + 1);
+                end++;
+            }
+            end++;
             edit(page);
             result.Write(Utf8.GetBytes(text[cursor..start]));
             using (var writer = XmlWriter.Create(result, new XmlWriterSettings
@@ -49,7 +64,8 @@ public sealed partial class NativeProject
             cursor = end;
             count++;
         }
-        if (count != edits.Count) throw new InvalidDataException("Missing target page.");
+        if (count != edits.Count + (connectors?.Count ?? 0))
+            throw new InvalidDataException("Missing target page or hardware connector.");
         result.Write(Utf8.GetBytes(text[cursor..]));
         var project = new NativeProject(result.ToArray());
         if (project.Index.Problems.Count != 0)

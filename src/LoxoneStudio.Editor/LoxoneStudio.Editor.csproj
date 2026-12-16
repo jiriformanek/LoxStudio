@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="LoxoneStudio.Editor.Tests" />
     <ProjectReference Include="../LoxoneStudio.Loxone/LoxoneStudio.Loxone.csproj" />
     <Content Include="../../examples/lighting.json" Link="lighting.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

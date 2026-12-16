@@ -17,9 +17,23 @@ The editor opens an untitled copy of [RoomLight](examples/lighting.json). Use **
 3. Use **+** beside each sidebar section to add functions, Boolean ports, parameters and page instances. Right-click the canvas or use **Add node** to insert a native block or call another function. Double-click a call to open its definition.
 4. Drag from an output pin to an input pin to connect them. A new connection replaces that input's driver. Right-click an input to disconnect it. Select a wire or block and press Delete to remove it. Undo and redo use Ctrl+Z and Ctrl+Y.
 5. Drag blocks to arrange them. Pan by dragging the background, zoom with the wheel and press F to fit. The JSON stores the canvas layout separately from Config drawing coordinates.
-6. **Validate** (F5) checks expansion for the configured page instances. **Compile** asks for the original Config project and a new export filename. The compiler checks the actual native bindings at this step. Open the output in Config to review it.
+6. **Validate** (F5) checks expansion for the configured page instances. With a Config project loaded it also checks the hardware bindings by compiling in memory. **Compile** writes a new native file. Open the output in Config to review it.
 
-For a new function, choose a name in **Details**. Add inputs, outputs and parameters, connect the blocks, then add a page instance or call it from an existing function. Set page bindings using the device types, pins and optional reference IDs from the CLI `bindings` command below. See [the subgraph guide](SUBGRAPHS.md) for native matching rules and the supported blocks.
+For a new function, choose a name in **Details**. Add inputs, outputs and parameters, connect the blocks, then add a page instance or call it from an existing function. See [the subgraph guide](SUBGRAPHS.md) for native matching rules and the supported blocks.
+
+## Bind hardware visually
+
+![RoomLight virtual output picker using fictional device names](docs/hardware-picker.png)
+
+1. Click **Load project** and select the original `.Loxone` file. The editor reads a local snapshot. Click the project name to reload or switch projects.
+2. Select **103** or **202** under **Page instances**. For a new instance, click **Choose Config page**. Changing the page clears its port bindings and keeps its parameter values.
+3. Click **button**, **motion** or **lamp** under **Hardware bindings**. Search by name, type or ID. **On page** shows existing references. **Virtual** includes virtual inputs, HTTP input commands and virtual output commands. **Available** hides disabled entries.
+4. Choose a channel and click **Use binding**. Hover over the row to distinguish devices with duplicate names. An occupied output cannot be taken from another page. RoomLight expects Boolean signals. For analog channels use only a suitable 0/1 value.
+5. Press **F5**, then **Save** for a private blueprint or **Compile** to create a new Config file. If Config changes the source on disk, reload it before exporting. Loading and validation send no commands to devices.
+
+You can also start the editor with both files, for example `dotnet run --project ./src/LoxoneStudio.Editor -- ./examples/lighting.json ./Sample/house.Loxone`. Opening a named JSON file makes **Save** update that file. Use **Save as** for a private copy. The JSON stores device and reference IDs. The source path, protocol commands and credentials stay outside the blueprint.
+
+The Windows test suite renders the picker offscreen with fictional channel names. To refresh the preview, set `$env:LOXONESTUDIO_PICKER_PREVIEW = "$PWD/docs/hardware-picker.png"` before running `./test.ps1`. The optional private project test exercises selection, undo, save, reopen and compilation without rendering any private device names.
 
 ## Try it
 

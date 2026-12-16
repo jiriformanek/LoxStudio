@@ -13,15 +13,16 @@ public static class SubgraphCompiler
         var graphs = Preview(program);
         var pages = source.Index.Pages.ToLookup(p => p.Title);
         var edits = new Dictionary<string, Action<XElement>>();
+        var hardware = new HardwareEdits(source);
         foreach (var graph in graphs)
         {
             var title = graph.Instance.Page;
             var matches = pages[title].ToArray();
             if (matches.Length != 1)
                 throw new InvalidDataException($"Page '{title}' must exist exactly once.");
-            edits.Add(matches[0].Id, page => NativeEmitter.Emit(page, source.Index, graph));
+            edits.Add(matches[0].Id, hardware.Prepare(matches[0].Id, graph));
         }
-        return new(source.RewritePages(edits), graphs);
+        return new(source.RewritePages(edits, hardware.Connectors), graphs);
     }
 
     public static IReadOnlyList<PageGraph> Preview(SubgraphProgram program)

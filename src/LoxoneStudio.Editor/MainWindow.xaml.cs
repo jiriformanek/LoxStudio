@@ -15,6 +15,10 @@ public partial class MainWindow : Window
     private BlueprintDocument doc = BlueprintDocument.Blank();
     private string? file;
     private readonly Button undo, redo;
+    private readonly Button projectButton;
+    private NativeProject? original;
+    private string? originalPath;
+    private const string ProjectFilter = "Loxone project (*.Loxone)|*.Loxone";
     private string? selected;
     private Member? member;
     private int page = -1;
@@ -36,6 +40,9 @@ public partial class MainWindow : Window
         Tools.Children.Add(new Border { Background = Ink("39404D"), Width = 1, Margin = new(8, 4, 8, 4) });
         undo = Tool("", "\uE7A7", () => History(false), "Undo  Ctrl+Z");
         redo = Tool("", "\uE7A6", () => History(true), "Redo  Ctrl+Y");
+        projectButton = Btn(Actions, "Load project", () => LoadProject(), Mint, "25333D", "\uE968",
+            "Load a Loxone Config project for hardware bindings");
+        projectButton.Margin = new(0, 0, 10, 0);
         Btn(Actions, "Validate", Validate, icon: "\uE73E", tip: "Validate page instances  F5").Margin = new(0, 0, 12, 0);
         Btn(Actions, "Compile", Compile, "112D28", Mint, "\uE768", "Export a new Loxone project");
         Btn(ViewTools, "−", () => Surface.Zoom(.84)).FontSize = 16;
@@ -71,9 +78,12 @@ public partial class MainWindow : Window
         Closing += (_, e) => { e.Cancel = true; Safe(() => e.Cancel = !MayLeave()); };
         Loaded += (_, _) =>
         {
-            var path = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault();
+            var args = Environment.GetCommandLineArgs().Skip(1).ToArray();
+            bool Native(string s) => s.EndsWith(".Loxone", StringComparison.OrdinalIgnoreCase);
+            var path = args.FirstOrDefault(s => !Native(s));
             Safe(() => LoadFile(path ?? Path.Combine(AppContext.BaseDirectory, "lighting.json"), path == null));
             if (Browser.Children.Count == 0) Render(true);
+            if (args.FirstOrDefault(Native) is string source) Safe(() => LoadProject(source));
         };
         SizeChanged += (_, _) => { if (IsLoaded) Surface.Fit(); };
     }
@@ -174,6 +184,8 @@ public partial class MainWindow : Window
             if (dlg.ShowDialog(this) != true) return false;
             target = dlg.FileName;
         }
+        if (target.EndsWith(".Loxone", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Save the blueprint as JSON. Use Compile to create a new Config project.");
         doc.Save(target);
         file = target;
         UpdateTitle();
@@ -181,22 +193,52 @@ public partial class MainWindow : Window
         return true;
     }
 
+    private bool LoadProject(string? path = null)
+    {
+        Flush();
+        if (path == null)
+        {
+            var dialog = new OpenFileDialog { Filter = ProjectFilter, Title = "Load original Config project" };
+            if (dialog.ShowDialog(this) != true) return false;
+            path = dialog.FileName;
+        }
+        var source = NativeProject.Load(path);
+        if (source.Index.FormatVersion != "285" || source.Index.Problems.Count != 0)
+            throw new InvalidDataException("Choose a valid format 285 project with no broken references.");
+        var channels = source.Hardware.Channels;
+        original = source;
+        originalPath = Path.GetFullPath(path);
+        projectButton.Content = "✓  " + Path.GetFileNameWithoutExtension(path);
+        projectButton.MaxWidth = 165;
+        projectButton.ToolTip = originalPath + "\nClick to reload or switch projects";
+        if (page < 0 && doc.Program.Instances.Any(p => p.Function == doc.Active))
+            Pick(null, instance: doc.Program.Instances.ToList().FindIndex(p => p.Function == doc.Active));
+        else Render();
+        Say($"Loaded {source.Index.Pages.Count} pages   ·   {channels.Count(c => c.Input)} inputs   ·   {channels.Count(c => !c.Input)} outputs   ·   Select a port to bind hardware.", Mint);
+        return true;
+    }
+
+    private NativeBuild BuildProject()
+    {
+        if (!File.ReadAllBytes(originalPath!).AsSpan().SequenceEqual(original!.ToBytes()))
+            throw new InvalidDataException("The Config project changed on disk. Reload it before compiling.");
+        return SubgraphCompiler.Compile(original, doc.Program);
+    }
+
     private void Validate()
     {
         Flush();
-        var pages = SubgraphCompiler.Preview(doc.Program);
-        Say($"Valid   ·   {pages.Count} page instances   ·   {pages.Sum(p => p.Blocks.Count)} native blocks   ·   {pages.Sum(p => p.Wires.Count)} wires", Mint);
+        var pages = original == null ? SubgraphCompiler.Preview(doc.Program) : BuildProject().Pages;
+        string status = original == null ? "Graph valid · Hardware unchecked" : "Graph and bindings valid";
+        Say($"{status}   ·   {pages.Count} page instances   ·   {pages.Sum(p => p.Blocks.Count)} native blocks   ·   {pages.Sum(p => p.Wires.Count)} wires", Mint);
     }
 
     private void Compile()
     {
         Flush();
-        SubgraphCompiler.Preview(doc.Program);
-        const string filter = "Loxone project (*.Loxone)|*.Loxone";
-        var source = new OpenFileDialog { Filter = filter, Title = "Choose the original Config project" };
-        if (source.ShowDialog(this) != true) return;
-        var result = SubgraphCompiler.Compile(NativeProject.Load(source.FileName), doc.Program);
-        var target = new SaveFileDialog { Filter = filter, DefaultExt = ".Loxone", FileName = "Compiled.Loxone",
+        if (original == null && !LoadProject()) return;
+        var result = BuildProject();
+        var target = new SaveFileDialog { Filter = ProjectFilter, DefaultExt = ".Loxone", FileName = "Compiled.Loxone",
             Title = "Choose a new file for the compiled project", OverwritePrompt = false };
         if (target.ShowDialog(this) != true) return;
         result.Project.ExportNew(target.FileName);

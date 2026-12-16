@@ -11,6 +11,8 @@ public sealed partial class NativeProject
     private readonly byte[] bytes;
     private readonly XElement root;
     public ProjectIndex Index { get; }
+    private HardwareCatalog? hardware;
+    public HardwareCatalog Hardware => hardware ??= new(root, Index);
 
     public static NativeProject Load(string path) => new(File.ReadAllBytes(path));
     public static NativeProject Parse(ReadOnlySpan<byte> data) => new(data.ToArray());

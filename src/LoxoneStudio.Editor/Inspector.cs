@@ -319,6 +319,8 @@ public partial class MainWindow
     {
         TitleLine("Page " + call.Page, doc.Active);
         var title = Field("Native page title", call.Page);
+        if (original != null) HardwareFields(call);
+        else Btn(Inspector, "Load project to pick I/O", () => LoadProject(), Mint, "24333C").Margin = new(0, 10, 0, 0);
         var args = Arguments(doc.Graph.Parameters, call.Args, false);
         var bindings = new List<Action>();
         void Ports(bool input, Dictionary<string, Binding> map)
@@ -327,6 +329,11 @@ public partial class MainWindow
             foreach (var key in (input ? doc.Graph.Inputs : doc.Graph.Outputs).Keys)
             {
                 var binding = map.GetValueOrDefault(key);
+                if (binding?.DeviceId != null)
+                {
+                    Explain($"{key}  ·  {binding.Type}  ·  {binding.Pin}\nLoad the project to change this binding.");
+                    continue;
+                }
                 var type = Field(key + "  ·  device type", binding?.Type ?? "");
                 var pin = Field("Pin", binding?.Pin ?? (input ? "Q" : "AI"));
                 Choices(pin, input ? ["Q", "AQ"] : ["I", "AI"]);
@@ -335,8 +342,11 @@ public partial class MainWindow
                     id.Text.Trim() is { Length: > 0 } text ? text : null));
             }
         }
-        Ports(true, call.Inputs);
-        Ports(false, call.Outputs);
+        if (original == null)
+        {
+            Ports(true, call.Inputs);
+            Ports(false, call.Outputs);
+        }
         Form(() =>
         {
             args(call.Args);
