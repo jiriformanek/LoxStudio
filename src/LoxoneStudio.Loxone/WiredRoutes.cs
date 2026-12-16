@@ -56,6 +56,7 @@ internal static class WiredRoutes
             {
                 var pin = catalog.Port(anchor!.Id, port.Name);
                 int expected = graph.Wires.Count(w => w.From == $"{repeat.Path}.out.{port.Name}");
+                if (expected == 0 && !Primitive.Get(repeat.NativeType).Keys.Contains(port.Name)) continue;
                 if (pin == null || catalog.Consumers(pin.Id).Count() != expected)
                     throw new InvalidDataException($"The connections on {repeat.NativeType}.{port.Name} differ from the function.");
             }

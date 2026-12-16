@@ -18,7 +18,7 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <Compile Include="../../src/LoxoneStudio.Editor/BlueprintDocument.cs" Link="BlueprintDocument.cs" />
-    <None Include="../../examples/lighting.json;../../examples/comfort.json;../../examples/activity.json;../../examples/shading.json"
+    <None Include="../../examples/lighting.json;../../examples/floor.json;../../examples/comfort.json;../../examples/activity.json;../../examples/shading.json"
           Link="examples/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

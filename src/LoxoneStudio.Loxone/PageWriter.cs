@@ -54,7 +54,12 @@ public sealed partial class NativeProject
                 end++;
             }
             end++;
+            var before = new XElement(page);
             edit(page);
+            count++;
+            // Leave byte ranges for unchanged elements in the original UTF-8
+            // stream, including vendor-specific quoting, whitespace and entities.
+            if (XNode.DeepEquals(before, page)) continue;
             result.Write(Utf8.GetBytes(text[cursor..start]));
             using (var writer = XmlWriter.Create(result, new XmlWriterSettings
             {
@@ -62,7 +67,6 @@ public sealed partial class NativeProject
             }))
                 page.WriteTo(writer);
             cursor = end;
-            count++;
         }
         if (count != edits.Count + (connectors?.Count ?? 0))
             throw new InvalidDataException("Missing target page or hardware connector.");

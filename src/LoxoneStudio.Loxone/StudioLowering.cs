@@ -43,6 +43,22 @@ internal static class StudioLowering
 
                 switch (node.NativeType)
                 {
+                    case "Reroute":
+                    case "NumberReroute":
+                    case "ExecReroute":
+                        Output("Value", Source("Value")!);
+                        break;
+                    case "Constant":
+                    case "NumberConstant":
+                        bool numeric = node.NativeType == "NumberConstant";
+                        Native(numeric ? "Add" : "Greater", new()
+                        {
+                            ["Input1"] = numeric ? node.Settings["Value"] :
+                                JsonSerializer.SerializeToElement(node.Settings["Value"].GetBoolean() ? 1 : 0),
+                            ["Input2"] = JsonSerializer.SerializeToElement(0)
+                        });
+                        Output("Value", path + (numeric ? ".out.AQ" : ".out.Q"));
+                        break;
                     case "ToNumber":
                         Native("Mult", new() { ["Input2"] = JsonSerializer.SerializeToElement(1) });
                         Link(Source("Value"), "Input1");

@@ -1,5 +1,7 @@
 # Blueprint tools
 
+See the [workspace guide](workspace.md) for whole-house reconstruction, hardware synchronization, data types, test scenarios and the text editor.
+
 Open the **Studio** menu beside **Instances** in the Windows editor. All four commands work on the current document. Only native pattern discovery and the compilation review need a Config project.
 
 ## Run the temperature example

@@ -88,6 +88,14 @@ public partial class MainWindow : Window
         {
             if (!Library.IsMouseOver && !AddNode.IsMouseOver) HideLibrary();
         };
+        NodeSearch.TextChanged += (_, _) => FilterLibrary();
+        NodeSearch.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter) return;
+            var first = LibraryList.Children.OfType<Button>().FirstOrDefault(b => b.Visibility == Visibility.Visible);
+            first?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            e.Handled = true;
+        };
         PreviewKeyDown += Shortcuts;
         Closing += (_, e) => { e.Cancel = true; Safe(() => e.Cancel = !MayLeave()); };
         Loaded += (_, _) =>
@@ -219,6 +227,12 @@ public partial class MainWindow : Window
         var source = NativeProject.Load(path);
         if (source.Index.FormatVersion != "285" || source.Index.Problems.Count != 0)
             throw new InvalidDataException("Choose a valid format 285 project with no broken references.");
+        SetSource(source, path);
+        return true;
+    }
+
+    private void SetSource(NativeProject source, string path)
+    {
         var channels = source.Hardware.Channels;
         original = source;
         originalPath = Path.GetFullPath(path);
@@ -229,7 +243,6 @@ public partial class MainWindow : Window
             Pick(null, instance: doc.Program.Instances.ToList().FindIndex(p => p.Function == doc.Active));
         else Render();
         Say($"Loaded {source.Index.Pages.Count} pages   ·   {channels.Count(c => c.Input)} inputs   ·   {channels.Count(c => !c.Input)} outputs   ·   Select a port to bind hardware.", Mint);
-        return true;
     }
 
     private NativeProject CheckedSource()
@@ -299,6 +312,11 @@ public partial class MainWindow : Window
         {
             (true, Key.S) => () => Save(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)),
             (true, Key.N) => New, (true, Key.O) => Open,
+            (true, Key.C) => CopySelection, (true, Key.V) => PasteSelection,
+            (true, Key.L) => ArrangeGraph, (true, Key.G) => GroupSelection,
+            (true, Key.R) => InsertReroute, (true, Key.F) => References,
+            (true, Key.B) => Bookmarks, (true, Key.T) => TestPanel,
+            (true, Key.E) => CodePanel,
             (true, Key.Z) => () => History(false), (true, Key.Y) => () => History(true),
             (false, Key.F) => Surface.Fit, (false, Key.F5) => Validate,
             (false, Key.Delete) => DeleteSelection,
@@ -312,7 +330,12 @@ public partial class MainWindow : Window
 
     private void DeleteSelection()
     {
-        if (Surface.SelectedTarget is string pin) Edit(() => doc.Disconnect(pin), true);
+        if (Surface.Selection.Count > 0)
+        {
+            var keys = Surface.Selection.ToArray();
+            Edit(() => { foreach (var key in keys) doc.SetNode(key, null, null); }, true);
+        }
+        else if (Surface.SelectedTarget is string pin) Edit(() => doc.Disconnect(pin), true);
         else if (member != null) Edit(() => doc.SetMember(member.Value, selected, null), true);
         else if (page >= 0) Edit(() => doc.SetPage(page, null), true);
         else if (selected != null && doc.Graph.Nodes.ContainsKey(selected))
@@ -363,6 +386,7 @@ public partial class MainWindow : Window
         UpdateTitle();
         Trail.Text = "Blueprints    /    " + doc.Active;
         Counts.Text = $"{doc.Graph.Nodes.Count} blocks    ·    {doc.Graph.Wires.Count} wires";
+        ScheduleTests();
         Surface.Selected = member == null ? selected : member == Member.Input ? "in" : member == Member.Output ? "out" : null;
         Surface.Refresh(doc);
         BuildBrowser();
@@ -372,27 +396,32 @@ public partial class MainWindow : Window
 
     private void HideLibrary() => Library.Visibility = Visibility.Collapsed;
 
+    private void InsertBlock(string name, bool call, NodePosition position)
+    {
+        string key = name.Length == 0 ? "node" : char.ToLowerInvariant(name[0]) + name[1..];
+        var id = BlueprintDocument.Unique(key, doc.Graph.Nodes.Keys.Append("in").Append("out"));
+        var node = call ? new Node(Call: name) : new Node(Native: name);
+        if (!call)
+            foreach (var (arg, spec) in Primitive.Get(name).Parameters)
+                node.Args[arg] = spec.Default.ValueKind == JsonValueKind.Undefined ?
+                    JsonSerializer.SerializeToElement(1) : spec.Default;
+        for (int attempt = 0; attempt < 30 && doc.Graph.Layout?.Values.Any(v =>
+            Math.Abs(v.X - position.X) < 20 && Math.Abs(v.Y - position.Y) < 20) == true; attempt++)
+            position = new(position.X + 32, position.Y + 40);
+        Edit(() => { doc.Graph.Nodes.Add(id, node); doc.Move(id, position); });
+        Pick(id);
+    }
+
     private void ShowLibrary(Point p, NodePosition position)
     {
         Flush();
         LibraryList.Children.Clear();
         void Item(string name, bool call)
         {
-            Btn(LibraryList, name, () =>
-            {
-                string key = name.Length == 0 ? "node" : char.ToLowerInvariant(name[0]) + name[1..];
-                var id = BlueprintDocument.Unique(key, doc.Graph.Nodes.Keys.Append("in").Append("out"));
-                var node = call ? new Node(Call: name) : new Node(Native: name);
-                if (!call)
-                    foreach (var (arg, spec) in Primitive.Get(name).Parameters)
-                        node.Args[arg] = spec.Default.ValueKind == JsonValueKind.Undefined ?
-                            JsonSerializer.SerializeToElement(1) : spec.Default;
-                for (int attempt = 0; attempt < 30 && doc.Graph.Layout?.Values.Any(v =>
-                    Math.Abs(v.X - position.X) < 20 && Math.Abs(v.Y - position.Y) < 20) == true; attempt++)
-                    position = new(position.X + 32, position.Y + 40);
-                Edit(() => { doc.Graph.Nodes.Add(id, node); doc.Move(id, position); });
-                Pick(id);
-            }, call ? "C6AAFF" : "D6E4F9", icon: call ? "\uE8F1" : "\uECAA").HorizontalContentAlignment = HorizontalAlignment.Left;
+            var item = Btn(LibraryList, name, () => InsertBlock(name, call, position),
+                call ? "C6AAFF" : "D6E4F9", icon: call ? "\uE8F1" : "\uECAA");
+            item.HorizontalContentAlignment = HorizontalAlignment.Left;
+            item.Tag = name;
         }
 
         var others = doc.Program.Functions.Keys.Where(n => n != doc.Active).ToArray();
@@ -406,5 +435,8 @@ public partial class MainWindow : Window
         Library.Margin = new(Math.Clamp(p.X, 0, Math.Max(0, Surface.ActualWidth - 240)),
             Math.Clamp(p.Y, 0, Math.Max(0, Surface.ActualHeight - Library.MaxHeight)), 0, 0);
         Library.Visibility = Visibility.Visible;
+        NodeSearch.Text = "";
+        NodeScroll.ScrollToTop();
+        NodeSearch.Focus();
     }
 }

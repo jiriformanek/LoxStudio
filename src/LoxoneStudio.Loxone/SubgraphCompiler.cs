@@ -72,7 +72,7 @@ public static class SubgraphCompiler
             try { CheckGateCycles(graph.Blocks, graph.Wires); }
             catch (InvalidDataException ex) { throw new InvalidDataException($"Page {graph.Instance.DisplayName}: {ex.Message}", ex); }
         }
-        return lowered;
+        return program.Optimize == true ? lowered.Select(GraphOptimizer.Optimize).ToArray() : lowered;
     }
 
     // Trace only during import. Each forwarded argument keeps the name of its

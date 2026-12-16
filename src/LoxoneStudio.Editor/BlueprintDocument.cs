@@ -17,6 +17,7 @@ internal sealed class BlueprintDocument
     public string Active { get; set; }
     public Subgraph Graph => Program.Functions[Active];
     public bool Dirty { get; private set; }
+    public long Revision { get; private set; }
     public bool CanUndo => undo.Count > 0;
     public bool CanRedo => redo.Count > 0;
 
@@ -35,6 +36,12 @@ internal sealed class BlueprintDocument
         Program = SubgraphProgram.Parse(state.Bytes);
         Active = state.Active;
         Dirty = !saved.AsSpan().SequenceEqual(state.Bytes);
+    }
+
+    public void MarkUnsaved()
+    {
+        saved = [];
+        Dirty = true;
     }
 
     public void Save(string file)
@@ -59,6 +66,7 @@ internal sealed class BlueprintDocument
             edit();
             var bytes = Program.ToJson();
             if (before.Bytes.AsSpan().SequenceEqual(bytes)) return;
+            Revision++;
             undo.Add(before);
             if (undo.Count > 80) undo.RemoveAt(0);
             redo.Clear();
@@ -72,6 +80,7 @@ internal sealed class BlueprintDocument
         var from = forward ? redo : undo;
         if (from.Count == 0) return;
         (forward ? undo : redo).Add(Capture());
+        Revision++;
         Restore(from[^1]);
         from.RemoveAt(from.Count - 1);
     }
@@ -109,8 +118,13 @@ internal sealed class BlueprintDocument
         foreach (var graph in Program.Functions.Values)
             foreach (var (key, node) in graph.Nodes.Where(p => p.Value.Call == Active).ToArray())
                 graph.Nodes[key] = node with { Call = name };
-        Program = new(Program.Functions.ToDictionary(p => p.Key == Active ? name : p.Key, p => p.Value),
-            Program.Instances.Select(p => p.Function == Active ? p with { Function = name } : p).ToArray());
+        Program = Program with
+        {
+            Functions = Program.Functions.ToDictionary(p => p.Key == Active ? name : p.Key, p => p.Value),
+            Instances = Program.Instances.Select(p => p.Function == Active ? p with { Function = name } : p).ToArray(),
+            Scenarios = Program.Scenarios?.ToDictionary(p => p.Key, p =>
+                p.Value.Function == Active ? p.Value with { Function = name } : p.Value)
+        };
         Active = name;
     }
 
@@ -133,6 +147,12 @@ internal sealed class BlueprintDocument
             PageCall.ValidatePages(pages);
         }
         Program = Program with { Instances = pages };
+    }
+
+    public void Replace(SubgraphProgram program)
+    {
+        Program = SubgraphProgram.Parse(program.ToJson());
+        if (!Program.Functions.ContainsKey(Active)) Active = Program.Functions.Keys.First();
     }
 
     public void ReplaceInstances(SubgraphProgram draft)
@@ -172,6 +192,13 @@ internal sealed class BlueprintDocument
         }
         if (old == name) return;
         ReKey(Graph.Nodes, old, name);
+        if (Graph.Comments is { } groups)
+            foreach (var (note, ids) in groups.ToArray())
+            {
+                var next = ids.Select(n => n == old ? name : n).OfType<string>().ToArray();
+                if (next.Length == 0) groups.Remove(note);
+                else groups[note] = next;
+            }
         if (Graph.Layout != null) ReKey(Graph.Layout, old, name);
         Remap(Active, s => s.StartsWith(old + ".", StringComparison.Ordinal)
             ? name == null ? null : name + s[old.Length..] : s);
@@ -197,6 +224,9 @@ internal sealed class BlueprintDocument
     {
         bool param = kind == Member.Parameter, input = kind == Member.Input;
         var ports = input ? Graph.Inputs : Graph.Outputs;
+        if (!param && old != null && PortGroups.Member(Graph, input, old) &&
+            (name != old || parameter?.Type != ports[old]))
+            throw new InvalidDataException("Edit structured fields with Studio → Function code or Data types.");
         if (name != null)
         {
             CheckName(name);

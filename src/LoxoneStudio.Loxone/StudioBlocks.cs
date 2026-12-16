@@ -7,7 +7,7 @@ internal sealed partial record Primitive
 {
     internal static bool IsVariable(string? type) => type is "Variable" or "ReadVariable" or "NumberVariable" or "ReadNumber";
     internal static bool IsStudio(string? type) => IsVariable(type) ||
-        type is "Event" or "Branch" or "Sequence" or "Delay" or "Pulse" or "ToNumber";
+        type is "Constant" or "NumberConstant" or "Reroute" or "NumberReroute" or "ExecReroute" or "Event" or "Branch" or "Sequence" or "Delay" or "Pulse" or "ToNumber";
     internal static bool Arithmetic(string type) => type is "Add" or "Sub" or "Mult" or
         "Greater" or "GreaterEqual" or "Less" or "LessEqual" or "Equal";
 

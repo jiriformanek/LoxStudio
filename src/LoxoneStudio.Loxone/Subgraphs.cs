@@ -6,8 +6,11 @@ namespace LoxoneStudio.Loxone;
 
 public sealed record SubgraphProgram(Dictionary<string, Subgraph> Functions, IReadOnlyList<PageCall> Instances)
 {
+    public Dictionary<string, Dictionary<string, string>>? Types { get; init; }
+    public Dictionary<string, TestScenario>? Scenarios { get; init; }
+    public bool? Optimize { get; init; }
     public static SubgraphProgram Load(string path) => Parse(File.ReadAllBytes(path));
-    public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, Options);
+    public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(PortGroups.Definitions(this), Options);
 
     internal bool Repeats(string name)
     {
@@ -34,11 +37,12 @@ public sealed record SubgraphProgram(Dictionary<string, Subgraph> Functions, IRe
             if (reader.TokenType == JsonTokenType.Null)
                 throw new InvalidDataException("Omit optional fields instead of using null.");
 
-        return JsonSerializer.Deserialize<SubgraphProgram>(json, Options)
+        var program = JsonSerializer.Deserialize<SubgraphProgram>(json, Options)
             ?? throw new InvalidDataException("Missing subgraph program.");
+        return PortGroups.Expand(program);
     }
 
-    private static readonly JsonSerializerOptions Options = new()
+    internal static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = true,
@@ -56,6 +60,10 @@ public sealed record Subgraph(Dictionary<string, SignalKind> Inputs, Dictionary<
 {
     public Dictionary<string, Parameter> Parameters { get; init; } = [];
     public Dictionary<string, NodePosition>? Layout { get; init; }
+    public Dictionary<string, string>? InputGroups { get; init; }
+    public Dictionary<string, string>? OutputGroups { get; init; }
+    public Dictionary<string, string[]>? Comments { get; init; }
+    public Dictionary<string, NodePosition>? Bookmarks { get; init; }
 }
 
 public sealed record NodePosition(double X, double Y);
@@ -81,6 +89,7 @@ public sealed record PageCall(string Page, string Function, Dictionary<string, B
 {
     public Dictionary<string, JsonElement> Args { get; init; } = [];
     public InstanceAnchor? Anchor { get; init; }
+    public bool? KeepTitles { get; init; }
     [JsonIgnore] public string DisplayName => Anchor == null ? Page : $"{Page} · {Anchor.Name}";
 
     internal static void ValidatePages(IEnumerable<PageCall> calls)
@@ -116,7 +125,7 @@ public sealed record NativeBuild(NativeProject Project, IReadOnlyList<PageGraph>
 
 // Only native primitives know Config connector keys. Functions compose them by name.
 internal sealed partial record Primitive(NativeBlock Block, string[] RequiredInputs, string[] Keys,
-    Dictionary<string, Parameter> Parameters, bool Imported = false)
+    Dictionary<string, Parameter> Parameters, bool Imported = false, bool PreserveUnused = false)
 {
     private static readonly Scalar Bit = new(SignalKind.Boolean);
     private static Field Port(string name) => new(name, Bit);
@@ -134,7 +143,9 @@ internal sealed partial record Primitive(NativeBlock Block, string[] RequiredInp
     // Own just the two button triggers. The controller's automation, safety,
     // limits and installation-specific calibration belong to the Config page.
     private static Primitive Shade(string type, params string[] outputs) =>
-        new(new(type, [Port("InputTriggerUp"), Port("InputTriggerDown")], outputs.Select(Port).ToArray()),
+        new(new(type, [Port("InputTriggerUp"), Port("InputTriggerDown")],
+            type == "AutoJalousie" ? [.. outputs.Select(Port), new("OutputPos", new Scalar(SignalKind.Number)),
+                new("OutputLPos", new Scalar(SignalKind.Number)), Port("OutputAutoShade")] : outputs.Select(Port).ToArray()),
             ["InputTriggerUp", "InputTriggerDown"], ["InputTriggerUp", "InputTriggerDown", .. outputs], [], Imported: true);
 
     private static Primitive Timer(bool delay)
@@ -161,9 +172,11 @@ internal sealed partial record Primitive(NativeBlock Block, string[] RequiredInp
         new Primitive(new("RSFlipFlop", [Port("InputS"), Port("InputTrigger"), Port("InputR")], [Port("Q")]),
             [], ["InputS", "InputTrigger", "InputR", "Remanence", "Q"], []),
         Shade("AutoJalousie", "OutputUp", "OutputDown"), Shade("CentralShade", "OutOpen", "OutClose"),
-        new Primitive(new("LightController2", [Port("I1"), Port("Reset")], [Port("AQ1")]),
+        new Primitive(new("LightController2", [Port("I1"), Port("Reset"), Port("I2"), Port("I3"),
+            Port("Move"), new("Brightness", new Scalar(SignalKind.Number))],
+            [Port("AQ1"), Port("AQ2"), Port("AQ3"), Port("AQ4"), Port("OutputReset")]),
             ["I1"], ["I1", "Reset", "AQ1"], [], Imported: true)
-    }.Concat(Additional()).ToDictionary(p => p.Block.Name);
+    }.Concat(Additional()).Concat(Extended()).ToDictionary(p => p.Block.Name);
 
     public static IEnumerable<string> Names => Catalog.Keys;
 

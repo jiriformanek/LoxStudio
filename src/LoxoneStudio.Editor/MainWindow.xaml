@@ -61,9 +61,12 @@
           VerticalAlignment="Bottom" Margin="18,22" IsHitTestVisible="False"/>
         <Border x:Name="Library" Grid.Row="1" Width="236" MaxHeight="450" Background="#222934" BorderBrush="#465364"
           BorderThickness="1" CornerRadius="8" Padding="10" VerticalAlignment="Top" HorizontalAlignment="Left" Visibility="Collapsed">
-          <ScrollViewer VerticalScrollBarVisibility="Auto">
-            <StackPanel x:Name="LibraryList"/>
-          </ScrollViewer>
+          <DockPanel>
+            <TextBox x:Name="NodeSearch" DockPanel.Dock="Top" ToolTip="Search nodes and functions" Margin="0,0,0,6"/>
+            <ScrollViewer x:Name="NodeScroll" VerticalScrollBarVisibility="Auto">
+              <StackPanel x:Name="LibraryList"/>
+            </ScrollViewer>
+          </DockPanel>
         </Border>
       </Grid>
       <Border Grid.Column="2" BorderBrush="#303540" BorderThickness="1,0,0,0">

@@ -1,0 +1,201 @@
+{
+  "types": {
+    "Room": {
+      "motion": "Boolean",
+      "daylight": "Number"
+    }
+  },
+  "functions": {
+    "Floor": {
+      "inputs": {},
+      "outputs": {},
+      "inputGroups": {
+        "rooms": "Room[2]"
+      },
+      "outputGroups": {
+        "lights": "Boolean[2]"
+      },
+      "nodes": {
+        "first": {
+          "call": "OccupiedRoom"
+        },
+        "second": {
+          "call": "OccupiedRoom"
+        }
+      },
+      "wires": [
+        {
+          "from": "in.rooms__0__motion",
+          "to": "first.in.room__motion"
+        },
+        {
+          "from": "in.rooms__0__daylight",
+          "to": "first.in.room__daylight"
+        },
+        {
+          "from": "first.out.light",
+          "to": "out.lights__0"
+        },
+        {
+          "from": "in.rooms__1__motion",
+          "to": "second.in.room__motion"
+        },
+        {
+          "from": "in.rooms__1__daylight",
+          "to": "second.in.room__daylight"
+        },
+        {
+          "from": "second.out.light",
+          "to": "out.lights__1"
+        }
+      ],
+      "comments": {
+        "Shared room logic": [
+          "first",
+          "second"
+        ]
+      },
+      "layout": {
+        "in": {
+          "x": 0,
+          "y": 20
+        },
+        "first": {
+          "x": 330,
+          "y": 0
+        },
+        "second": {
+          "x": 330,
+          "y": 220
+        },
+        "out": {
+          "x": 685,
+          "y": 100
+        }
+      }
+    },
+    "OccupiedRoom": {
+      "inputs": {},
+      "inputGroups": {
+        "room": "Room"
+      },
+      "outputs": {
+        "light": "Boolean"
+      },
+      "parameters": {
+        "limit": {
+          "type": "Number",
+          "default": 40
+        }
+      },
+      "nodes": {
+        "dark": {
+          "native": "Less",
+          "args": {
+            "Input2": "$limit"
+          }
+        },
+        "active": {
+          "native": "And"
+        },
+        "hold": {
+          "native": "Monoflop",
+          "args": {
+            "Time": 30
+          }
+        }
+      },
+      "wires": [
+        {
+          "from": "in.room__daylight",
+          "to": "dark.in.Input1"
+        },
+        {
+          "from": "in.room__motion",
+          "to": "active.in.I1"
+        },
+        {
+          "from": "dark.out.Q",
+          "to": "active.in.I2"
+        },
+        {
+          "from": "active.out.Q",
+          "to": "hold.in.InputTrigger"
+        },
+        {
+          "from": "hold.out.Q",
+          "to": "out.light"
+        }
+      ]
+    }
+  },
+  "instances": [],
+  "scenarios": {
+    "Motion in two rooms": {
+      "function": "Floor",
+      "steps": [
+        {
+          "set": {
+            "rooms__0__motion": 1,
+            "rooms__0__daylight": 25,
+            "rooms__1__motion": 1,
+            "rooms__1__daylight": 75
+          },
+          "expect": {
+            "lights__0": 1,
+            "lights__1": 0
+          }
+        },
+        {
+          "set": {
+            "rooms__0__motion": 0,
+            "rooms__1__daylight": 10
+          },
+          "advance": 10,
+          "expect": {
+            "lights__0": 1,
+            "lights__1": 1
+          }
+        },
+        {
+          "advance": 20,
+          "expect": {
+            "lights__0": 0,
+            "lights__1": 0
+          }
+        }
+      ]
+    },
+    "Threshold override": {
+      "function": "OccupiedRoom",
+      "args": {
+        "limit": 20
+      },
+      "steps": [
+        {
+          "set": {
+            "room__motion": 1,
+            "room__daylight": 20
+          },
+          "expect": {
+            "light": 0
+          }
+        },
+        {
+          "set": {
+            "room__daylight": 19
+          },
+          "expect": {
+            "light": 1
+          }
+        },
+        {
+          "advance": 30,
+          "expect": {
+            "light": 0
+          }
+        }
+      ]
+    }
+  }
+}

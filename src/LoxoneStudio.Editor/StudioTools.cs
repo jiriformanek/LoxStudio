@@ -17,7 +17,7 @@ public partial class MainWindow
         var menu = new StackPanel { Margin = new(7) };
         var popup = new Popup { PlacementTarget = (Button)sender, Placement = PlacementMode.Bottom,
             StaysOpen = false, Child = new Border { Background = Ink("222B38"), BorderBrush = Ink("455265"),
-                BorderThickness = new(1), Child = menu } };
+                BorderThickness = new(1), Child = Scroll(menu), MaxHeight = Math.Min(650, ActualHeight - 80) } };
         void Option(string caption, Action run)
         {
             var b = Btn(menu, caption, () => { popup.IsOpen = false; Flush(); run(); });
@@ -26,11 +26,28 @@ public partial class MainWindow
         Option("Extract function…", () => ExtractNodes(Surface.Selection.Count > 0 ? Surface.Selection :
             selected != null && member == null && doc.Graph.Nodes.ContainsKey(selected) ? [selected] : []));
         Option("Find patterns…", Patterns);
+        Option("Reconstruct project…", Reconstruct);
+        Option("Block library…", BrowseBlocks);
+        Option("Sync hardware…", SyncHardware);
+        Option("Function code     Ctrl+E", CodePanel);
+        Option("Data types…", TypePanel);
+        Option("Test scenarios     Ctrl+T", TestPanel);
+        Option("Optimization…", OptimizePanel);
         Option("Simulate offline…", Simulate);
         Option("Review compilation…", () =>
         {
             if (original == null && !LoadProject()) return;
             Review(this, original!, BuildProject().Project);
+        });
+        Option("Arrange graph     Ctrl+L", ArrangeGraph);
+        Option("Group / comment     Ctrl+G", GroupSelection);
+        Option("Reroute wire     Ctrl+R", InsertReroute);
+        Option("Find references     Ctrl+F", References);
+        Option("Bookmarks     Ctrl+B", Bookmarks);
+        Option(Surface.MapEnabled ? "Hide minimap" : "Show minimap", () =>
+        {
+            Surface.MapEnabled = !Surface.MapEnabled;
+            Surface.InvalidateVisual();
         });
         popup.IsOpen = true;
     }

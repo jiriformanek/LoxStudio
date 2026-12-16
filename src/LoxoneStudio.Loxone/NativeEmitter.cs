@@ -22,6 +22,8 @@ internal static class NativeEmitter
             var id = StableId(pages[0].Id, external.Path, external.Pin, external.Writer.Anchor);
             sources.Add(path, new XElement("Co", new XAttribute("U", id)));
         }
+        var connected = graph.Wires.Select(w => w.To).ToHashSet();
+        var read = graph.Wires.Select(w => w.From).ToHashSet();
         var targets = new Dictionary<string, XElement>();
         var gates = new List<XElement>();
         var managed = new List<XElement>();
@@ -90,7 +92,8 @@ internal static class NativeEmitter
                 throw new InvalidDataException("Only a digital Memory block can store a Boolean signal.");
             position++;
             foreach (var key in spec.Keys) _ = Pin(node, key);
-            if (block.Label != null || !spec.Imported && block.Adopt?.Wired != true) node.SetAttributeValue("Title", title);
+            if ((prior == null || call.KeepTitles != true) &&
+                (block.Label != null || !spec.Imported && block.Adopt?.Wired != true)) node.SetAttributeValue("Title", title);
             foreach (var (key, value) in block.Settings)
             {
                 var pin = Pin(node, key);
@@ -102,11 +105,15 @@ internal static class NativeEmitter
             if (block.NativeType is "And" or "Or") gates.Add(node);
             if (!spec.Imported) managed.Add(node);
             foreach (var port in spec.Block.Outputs)
-                sources.Add($"{block.Path}.out.{port.Name}", Pin(node, port.Name));
+            {
+                string name = $"{block.Path}.out.{port.Name}";
+                if (spec.Keys.Contains(port.Name) || read.Contains(name)) sources.Add(name, Pin(node, port.Name));
+            }
             foreach (var port in spec.Block.Inputs)
             {
-                var pin = Pin(node, port.Name);
                 string name = $"{block.Path}.in.{port.Name}";
+                if ((spec.PreserveUnused || !spec.Keys.Contains(port.Name)) && !connected.Contains(name)) continue;
+                var pin = Pin(node, port.Name);
                 if (port.Type is Core.FixedArray array)
                     for (int i = 0; i < array.Length; i++) targets.Add($"{name}[{i}]", pin);
                 else targets.Add(name, pin);
@@ -157,7 +164,7 @@ internal static class NativeEmitter
             var old = Drivers(pin).ToList();
             if (old.Any(id => !allowed.Contains(id)))
                 throw new InvalidDataException($"Page {call.Page} has an external driver on managed pin {Attribute(pin, "K")}.");
-            if (old.Count == 0 && ids.Count == 0) continue;
+            if (old.Count == ids.Count && old.ToHashSet().SetEquals(ids)) continue;
             pin.Nodes().OfType<XText>().Where(t => string.IsNullOrWhiteSpace(t.Value)).Remove();
             // Retain order and vendor metadata for connections that survive a build.
             foreach (var link in pin.Elements("In").ToArray())

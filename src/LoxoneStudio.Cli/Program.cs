@@ -5,10 +5,18 @@ using LoxoneStudio.Core;
 using LoxoneStudio.Loxone;
 
 if (!(args is ["import", _, _, _, _, _, ..] && args.Length % 2 == 0) &&
-    args is not (["inspect" or "validate" or "pages" or "expand" or "preview", _] or ["export" or "bindings", _, _] or
+    args is not (["test" or "cost" or "library", _] or ["code", _, _] or
+    ["sync" or "read-code", _, _, _, _] or ["migrate", _, _, _] or ["inspect" or "validate" or "pages" or "expand" or "preview", _] or ["export" or "bindings", _, _] or
     ["rename-page" or "import-repeated", _, _, _, _] or ["compile-lighting" or "compile", _, _, _]))
 {
     Console.Error.WriteLine("""
+        loxstudio library <source>
+        loxstudio migrate <source> <library.json> <new.json>
+        loxstudio sync <previous> <updated> <program.json> <new.json>
+        loxstudio test <program.json>
+        loxstudio cost <program.json>
+        loxstudio code <program.json> <function>
+        loxstudio read-code <program.json> <function> <code.txt> <new.json>
         loxstudio inspect <source>
         loxstudio validate <source>
         loxstudio pages <source>
@@ -47,6 +55,26 @@ try
         return JsonSerializer.Deserialize<T>(json, options)
             ?? throw new InvalidDataException("Empty graph.");
     }
+    static void SaveNew(SubgraphProgram program, string file)
+    {
+        var data = program.ToJson();
+        using var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write);
+        output.Write(data);
+    }
+    if (args[0] is "code" or "read-code" or "test" or "cost")
+    {
+        var program = SubgraphProgram.Load(args[1]);
+        if (args[0] == "code") Console.Write(BlueprintCode.Write(program, args[2]));
+        else if (args[0] == "read-code") SaveNew(BlueprintCode.Read(program, args[2], File.ReadAllText(args[3])), args[4]);
+        else if (args[0] == "cost") Print(GraphOptimizer.Estimate(program));
+        else
+        {
+            var results = ScenarioRunner.Run(program);
+            Print(results);
+            return results.Length > 0 && results.All(t => t.Passed) ? 0 : 1;
+        }
+        return 0;
+    }
     if (args[0] == "expand")
     {
         Print(Expansion.Expand(ReadJson<StudioProgram>(args[1])));
@@ -61,6 +89,23 @@ try
     var index = project.Index;
     switch (args[0])
     {
+        case "library":
+            Print(BlockLibrary.Inspect(project));
+            break;
+        case "sync":
+            var sync = HardwareSync.Compare(project, NativeProject.Load(args[2]), SubgraphProgram.Load(args[3]));
+            Print(sync.Changes);
+            if (!sync.CanApply) return 1;
+            SaveNew(sync.Program, args[4]);
+            break;
+        case "migrate":
+            var migration = HouseMigration.Scan(project, SubgraphProgram.Load(args[2]));
+            var selected = migration.Groups.SelectMany(g => g.Calls).ToArray();
+            Print(new { Groups = migration.Groups.Select(g => new { g.Function, Instances = g.Calls.Length, g.Variants }),
+                Review = migration.Review.Length, Instances = selected.Length });
+            if (selected.Length == 0) return 1;
+            SaveNew(migration.Select(project, selected), args[3]);
+            break;
         case "import-repeated":
         case "import":
             var template = SubgraphProgram.Load(args[2]);
@@ -186,7 +231,7 @@ catch (XmlException ex)
     return 1;
 }
 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
-    or ArgumentException or InvalidOperationException)
+    or ArgumentException or InvalidOperationException or KeyNotFoundException or ArithmeticException)
 {
     Console.Error.WriteLine(ex.Message);
     return 1;

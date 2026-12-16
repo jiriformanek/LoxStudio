@@ -37,7 +37,8 @@ public sealed class GraphSimulation
                     ? (ids[source.Writer], source.Path + ".out." + source.Pin) : (i, wire.From));
             foreach (var node in graph.Blocks)
             {
-                if (node.NativeType is "LightController2" or "CentralShade" or "AutoJalousie")
+                if (Primitive.Get(node.NativeType).PreserveUnused ||
+                    node.NativeType is "LightController2" or "CentralShade" or "AutoJalousie")
                 {
                     foreach (var pin in Primitive.Get(node.NativeType).Block.Outputs)
                     {
@@ -64,13 +65,14 @@ public sealed class GraphSimulation
         Settle();
     }
 
-    public void Advance(decimal seconds)
+    public void Advance(decimal seconds, CancellationToken token = default)
     {
         if (seconds < 0) throw new InvalidDataException("Time cannot run backwards.");
         decimal finish = Time + seconds;
         int budget = 100_000;
         while (Time < finish)
         {
+            token.ThrowIfCancellationRequested();
             if (--budget < 0) throw new InvalidDataException("Too many transitions. Choose a smaller time step.");
             decimal next = finish;
             foreach (var (_, _, state) in blocks)

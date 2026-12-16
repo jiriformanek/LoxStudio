@@ -22,7 +22,7 @@ internal static class Palette
     }
 }
 
-internal sealed class BlueprintCanvas : FrameworkElement
+internal sealed partial class BlueprintCanvas : FrameworkElement
 {
     private sealed record Pin(string Path, bool Source, Point At, string Label, double LabelWidth);
     private sealed record Card(string Id, Rect Box, string Name, string Type, string Color, Pin[] Pins, string[] Args);
@@ -94,7 +94,7 @@ internal sealed class BlueprintCanvas : FrameworkElement
                     double labelWidth = i >= Math.Min(a.Length, b.Length) ? width - 32 :
                         source ? rightWidth : width - rightWidth - 37;
                     var pin = new Pin(path, source, new(source ? box.Right : box.Left, box.Top + 64 + 29 * i),
-                        names[i], labelWidth);
+                        PortGroups.Display(names[i]), labelWidth);
                     ports.Add(pin);
                     pins[path] = pin;
                     signalColors[path] = FunctionExtraction.Kind(doc.Program, graph, path) switch
@@ -180,7 +180,7 @@ internal sealed class BlueprintCanvas : FrameworkElement
     {
         if (cards.Count == 0 || ActualWidth < 1 || ActualHeight < 1) return;
         var bounds = cards.Select(c => c.Box).Concat(lines.Select(l => l.Curve.Bounds)).Aggregate(Rect.Union);
-        scale = Math.Clamp(Math.Min((ActualWidth - 68) / bounds.Width, (ActualHeight - 80) / bounds.Height), .12, 1.22);
+        scale = Math.Clamp(Math.Min((ActualWidth - 68) / bounds.Width, (ActualHeight - 100) / bounds.Height), .025, 1.22);
         offset = new((ActualWidth - bounds.Width * scale) / 2 - bounds.Left * scale,
             (ActualHeight - bounds.Height * scale) / 2 - bounds.Top * scale);
         UpdatedView();
@@ -190,7 +190,7 @@ internal sealed class BlueprintCanvas : FrameworkElement
     {
         var p = at ?? new Point(ActualWidth / 2, ActualHeight / 2);
         var before = World(p);
-        scale = Math.Clamp(scale * factor, .12, 2.5);
+        scale = Math.Clamp(scale * factor, .025, 2.5);
         offset = p - new Point(before.X * scale, before.Y * scale);
         UpdatedView();
     }
@@ -224,6 +224,7 @@ internal sealed class BlueprintCanvas : FrameworkElement
                   TextAlignment = right ? TextAlignment.Right : TextAlignment.Left };
             dc.DrawText(text, new(x, y));
         }
+        DrawGroups(dc);
         string Signal(string path) => signalColors[path];
         foreach (var (wire, path) in lines)
         {
@@ -272,12 +273,15 @@ internal sealed class BlueprintCanvas : FrameworkElement
         if (pending != null)
             dc.DrawGeometry(null, new(Ink("ABFFEB"), 3), pending.Source ? Curve(pending.At, cursor) : Curve(cursor, pending.At));
         dc.Pop();
+        DrawMap(dc);
     }
 
     protected override void OnMouseWheel(MouseWheelEventArgs e) => Zoom(e.Delta > 0 ? 1.13 : 1 / 1.13, e.GetPosition(this));
 
     public void Cancel()
     {
+        movingGroup = null;
+        Selection.Clear();
         pending = null;
         panning = false;
         moving = null;
@@ -289,16 +293,18 @@ internal sealed class BlueprintCanvas : FrameworkElement
     protected override void OnLostMouseCapture(MouseEventArgs e)
     {
         base.OnLostMouseCapture(e);
-        if (moving != null || panning || pending != null) Cancel();
+        if (moving != null || panning || pending != null || movingGroup != null) Cancel();
     }
 
     protected override void OnMouseDown(MouseButtonEventArgs e)
     {
         Focus();
         var p = e.GetPosition(this);
+        if (NavigateMap(p)) return;
         anchor = World(p);
         var pin = HitPin(anchor);
         var card = cards.LastOrDefault(c => c.Box.Contains(anchor));
+        if (card == null && e.ChangedButton == MouseButton.Left && SelectGroup(anchor)) return;
         if (e.ChangedButton == MouseButton.Left && pin == null)
         {
             if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && card != null && doc.Graph.Nodes.ContainsKey(card.Id))
@@ -306,6 +312,11 @@ internal sealed class BlueprintCanvas : FrameworkElement
                 if (!Selection.Add(card.Id)) Selection.Remove(card.Id);
                 Hint($"{Selection.Count} selected   ·   Studio → Extract function");
                 InvalidateVisual();
+                return;
+            }
+            if (card != null && Selection.Contains(card.Id) && Selection.Count > 1)
+            {
+                BeginGroupMove();
                 return;
             }
             Selection.Clear();
@@ -356,6 +367,11 @@ internal sealed class BlueprintCanvas : FrameworkElement
     {
         var p = e.GetPosition(this);
         cursor = World(p);
+        if (movingGroup != null)
+        {
+            MoveGroup(cursor - anchor);
+            return;
+        }
         if (panning)
         {
             offset = p - new Point(anchor.X * scale, anchor.Y * scale);
@@ -390,12 +406,23 @@ internal sealed class BlueprintCanvas : FrameworkElement
     {
         if (!IsMouseCaptured) return;
         var start = pending;
+        var group = movingGroup;
+        movingGroup = null;
         var drag = moving;
         moving = null;
         pending = null;
         panning = false;
         ReleaseMouseCapture();
         Cursor = Cursors.Arrow;
+        if (group != null)
+        {
+            var moved = cards.Where(c => group.TryGetValue(c.Id, out var old) && old.Box != c.Box).ToArray();
+            if (moved.Length > 0) Commit(() =>
+            {
+                foreach (var card in moved) doc.Move(card.Id, new(card.Box.X, card.Box.Y));
+            });
+            return;
+        }
         if (start != null)
         {
             var end = HitPin(World(e.GetPosition(this)));

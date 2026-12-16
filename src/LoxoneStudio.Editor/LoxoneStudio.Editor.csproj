@@ -9,6 +9,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="LoxoneStudio.Editor.Tests" />
     <ProjectReference Include="../LoxoneStudio.Loxone/LoxoneStudio.Loxone.csproj" />
+    <Content Include="../../examples/floor.json" Link="floor.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../examples/comfort.json" Link="comfort.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../examples/lighting.json" Link="lighting.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../examples/shading.json" Link="shading.json" CopyToOutputDirectory="PreserveNewest" />

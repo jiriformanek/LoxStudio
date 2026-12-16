@@ -4,6 +4,8 @@ LoxoneStudio compiles reusable functions into editable Loxone Config projects. T
 
 ## Blueprint editor
 
+Try [the two-room example](examples/floor.json) to see arrays of room data, shared functions and automatic tests. The [workspace guide](docs/workspace.md) covers project reconstruction, offline hardware sync, the function language, editing shortcuts and compiler optimization.
+
 Open **Studio** to extract functions, find repeated native wiring, simulate logic offline or review compilation changes. Try [ComfortAlert](examples/comfort.json) with **Studio → Simulate offline → Run function**. The [Blueprint tools guide](docs/studio-tools.md) covers numeric signals, variables, execution pulses and the simulator.
 
 On Windows with the .NET 10 SDK, run the editor from the repository root.
