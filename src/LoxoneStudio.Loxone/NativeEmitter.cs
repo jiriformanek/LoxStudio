@@ -9,7 +9,7 @@ internal static class NativeEmitter
 {
     internal static void Emit(XElement page, ProjectIndex index, PageGraph graph, HashSet<string> changed,
         Action<NativeNode, string, XElement>? readSetting = null, HashSet<XElement>? claimed = null,
-        Action<string, string>? observeSource = null)
+        Action<string, string>? observeSource = null, Action<string, string>? observeBlock = null)
     {
         var call = graph.Instance;
         var objects = page.Elements("C").ToLookup(o => Attribute(o, "Type"));
@@ -26,6 +26,7 @@ internal static class NativeEmitter
         var read = graph.Wires.Select(w => w.From).ToHashSet();
         var targets = new Dictionary<string, XElement>();
         var gates = new List<XElement>();
+        var sharedCommands = new HashSet<XElement>();
         var managed = new List<XElement>();
 
         XElement Select(IEnumerable<XElement> candidates, string role)
@@ -88,6 +89,7 @@ internal static class NativeEmitter
                 throw new InvalidDataException($"Missing selected block {block.Path} on {call.Page}.");
 
             var node = prior ?? Create(spec, Id, position);
+            observeBlock?.Invoke(block.Path, Attribute(node, "U"));
             if (block.NativeType == "Memory" && (string?)node.Attribute("Tp") != "0")
                 throw new InvalidDataException("Only a digital Memory block can store a Boolean signal.");
             position++;
@@ -97,6 +99,8 @@ internal static class NativeEmitter
             foreach (var (key, value) in block.Settings)
             {
                 var pin = Pin(node, key);
+                if (block.NativeType == "AutoJalousie" && pin.Elements("In").Any())
+                    throw new InvalidDataException($"{key} on {call.Page} is wired in Config.");
                 if (prior != null) readSetting?.Invoke(block, key, pin);
                 if (key == "Remanence") pin.SetAttributeValue("Inv", value.GetBoolean() ? "true" : null);
                 else pin.SetAttributeValue("Def", XmlConvert.ToString(value.GetDecimal()));
@@ -114,6 +118,8 @@ internal static class NativeEmitter
                 string name = $"{block.Path}.in.{port.Name}";
                 if ((spec.PreserveUnused || !spec.Keys.Contains(port.Name)) && !connected.Contains(name)) continue;
                 var pin = Pin(node, port.Name);
+                if (block.NativeType is "AutoJalousie" or "CentralShade" && port.Name == "Shade")
+                    sharedCommands.Add(pin);
                 if (port.Type is Core.FixedArray array)
                     for (int i = 0; i < array.Length; i++) targets.Add($"{name}[{i}]", pin);
                 else targets.Add(name, pin);
@@ -162,7 +168,13 @@ internal static class NativeEmitter
         foreach (var (pin, ids) in incoming)
         {
             var old = Drivers(pin).ToList();
-            if (old.Any(id => !allowed.Contains(id)))
+            if (sharedCommands.Contains(pin))
+            {
+                // Add only the requested command. Retain every independent
+                // driver, including wake pulses and cross-page commands.
+                ids.AddRange(old.Where(id => !allowed.Contains(id)).Except(ids).ToArray());
+            }
+            if (old.Any(id => !allowed.Contains(id)) && !sharedCommands.Contains(pin))
                 throw new InvalidDataException($"Page {call.Page} has an external driver on managed pin {Attribute(pin, "K")}.");
             if (old.Count == ids.Count && old.ToHashSet().SetEquals(ids)) continue;
             pin.Nodes().OfType<XText>().Where(t => string.IsNullOrWhiteSpace(t.Value)).Remove();
@@ -178,7 +190,7 @@ internal static class NativeEmitter
         }
     }
 
-    private static XElement Create(Primitive spec, Func<string, string> id, int position)
+    internal static XElement Create(Primitive spec, Func<string, string> id, int position)
     {
         int x = 2880 + (position % 5) * 2112, y = 8640 + (position / 5) * 1344;
         int height = spec.Block.Name switch

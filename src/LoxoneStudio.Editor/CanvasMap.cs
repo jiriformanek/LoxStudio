@@ -31,8 +31,7 @@ internal sealed partial class BlueprintCanvas
     {
         var line = lines.FirstOrDefault(l => l.Wire.To == target);
         if (line.Curve == null) return Center;
-        var path = line.Curve.GetFlattenedPathGeometry();
-        path.GetPointAtFractionLength(.5, out var point, out _);
+        var point = RouteMiddle(line.Wire, line.Curve).Center;
         return new(point.X - 112, point.Y - 64);
     }
 
@@ -75,11 +74,31 @@ internal sealed partial class BlueprintCanvas
 
     private void BeginGroupMove()
     {
-        movingGroup = cards.Where(c => Selection.Contains(c.Id)).ToDictionary(c => c.Id);
-        CaptureMouse();
+        if (CaptureMouse()) BeginGroupDrag();
     }
 
-    private void MoveGroup(Vector delta)
+    internal void BeginGroupDrag() =>
+        movingGroup = cards.Where(c => Selection.Contains(c.Id)).ToDictionary(c => c.Id);
+
+    internal void FinishGroupDrag()
+    {
+        if (movingGroup is not { } group) return;
+        movingGroup = null;
+        ReleaseMouseCapture();
+        var moved = cards.Where(c => group.TryGetValue(c.Id, out var old) && old.Box != c.Box).ToArray();
+        Rewire();
+        InvalidateVisual();
+        if (PageEditable)
+        {
+            if (moved.Length > 0) MovePageGroup?.Invoke(moved.Select(c => c.Id).ToArray());
+        }
+        else if (moved.Length > 0) Commit(() =>
+        {
+            foreach (var card in moved) doc.Move(card.Id, new(card.Box.X, card.Box.Y));
+        });
+    }
+
+    internal void MoveGroup(Vector delta)
     {
         delta = new(Math.Round(delta.X / 8) * 8, Math.Round(delta.Y / 8) * 8);
         for (int i = 0; i < cards.Count; i++)

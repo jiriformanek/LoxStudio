@@ -1,6 +1,7 @@
 /.tools/
 /Sample/
 /Build/
+*.loxstudio
 sps_*.zip
 *.[Ll][Oo][Xx][Oo][Nn][Ee]*
 !/src/LoxoneStudio.Loxone/

@@ -4,10 +4,31 @@ using LoxoneStudio.Core;
 
 namespace LoxoneStudio.Loxone;
 
+// Presentation only. The compiler always sees the original wire.
+public sealed record WireConnector(string From, string To, int Number)
+{
+    // Center relative to the associated pin, so the tag follows its block.
+    public NodePosition? FromOffset { get; init; }
+    public NodePosition? ToOffset { get; init; }
+}
+
+public sealed record StudioPage(string Id, string Name, Dictionary<string, string> Sections)
+{
+    // Section names above belong to the Config mapping. Room frames are a
+    // Studio view and can group blocks from different mapped pages.
+    public Dictionary<string, string>? BlockSections { get; init; }
+    public Dictionary<string, NodePosition>? RoomLayout { get; init; }
+    public bool? GroupByPurpose { get; init; }
+    [JsonIgnore] public bool UsesRoomSections => GroupByPurpose ?? Id.StartsWith("room/", StringComparison.Ordinal);
+}
+
 public sealed record SubgraphProgram(Dictionary<string, Subgraph> Functions, IReadOnlyList<PageCall> Instances)
 {
     public Dictionary<string, Dictionary<string, string>>? Types { get; init; }
     public Dictionary<string, TestScenario>? Scenarios { get; init; }
+    public StudioPage[]? StudioPages { get; init; }
+    public WireConnector[]? PageConnectors { get; init; }
+    public Dictionary<string, PageDesign>? Pages { get; init; }
     public bool? Optimize { get; init; }
     public static SubgraphProgram Load(string path) => Parse(File.ReadAllBytes(path));
     public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(PortGroups.Definitions(this), Options);
@@ -58,6 +79,9 @@ public sealed record SubgraphProgram(Dictionary<string, Subgraph> Functions, IRe
 public sealed record Subgraph(Dictionary<string, SignalKind> Inputs, Dictionary<string, SignalKind> Outputs,
     Dictionary<string, Node> Nodes, IReadOnlyList<Wire> Wires)
 {
+    public string? Category { get; init; }
+    public Dictionary<string, string>? PortTooltips { get; init; }
+    public WireConnector[]? Connectors { get; init; }
     public Dictionary<string, Parameter> Parameters { get; init; } = [];
     public Dictionary<string, NodePosition>? Layout { get; init; }
     public Dictionary<string, string>? InputGroups { get; init; }
@@ -68,7 +92,12 @@ public sealed record Subgraph(Dictionary<string, SignalKind> Inputs, Dictionary<
 
 public sealed record NodePosition(double X, double Y);
 public sealed record Parameter(SignalKind Type,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] JsonElement Default = default);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] JsonElement Default = default)
+{
+    // Propagate an omitted argument instead of writing a guessed value into Config.
+    public bool? Inherit { get; init; }
+    [JsonIgnore] public bool Required => Inherit != true && Default.ValueKind == JsonValueKind.Undefined;
+}
 public sealed record Selection(bool? Remanent = null, string? Title = null, string? Id = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Wired = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Repeat = false);
@@ -121,7 +150,10 @@ public sealed record PageGraph(PageCall Instance, IReadOnlyList<NativeNode> Bloc
 {
     internal Dictionary<string, (PageCall Writer, string Path, string Pin)> External { get; init; } = [];
 }
-public sealed record NativeBuild(NativeProject Project, IReadOnlyList<PageGraph> Pages);
+public sealed record NativeBuild(NativeProject Project, IReadOnlyList<PageGraph> Pages)
+{
+    public int OmittedBlocks { get; init; }
+}
 
 // Only native primitives know Config connector keys. Functions compose them by name.
 internal sealed partial record Primitive(NativeBlock Block, string[] RequiredInputs, string[] Keys,
@@ -140,13 +172,25 @@ internal sealed partial record Primitive(NativeBlock Block, string[] RequiredInp
             new() { ["Max"] = new(SignalKind.Duration), ["Time"] = new(SignalKind.Duration) });
     }
 
-    // Own just the two button triggers. The controller's automation, safety,
-    // limits and installation-specific calibration belong to the Config page.
-    private static Primitive Shade(string type, params string[] outputs) =>
-        new(new(type, [Port("InputTriggerUp"), Port("InputTriggerDown")],
-            type == "AutoJalousie" ? [.. outputs.Select(Port), new("OutputPos", new Scalar(SignalKind.Number)),
-                new("OutputLPos", new Scalar(SignalKind.Number)), Port("OutputAutoShade")] : outputs.Select(Port).ToArray()),
-            ["InputTriggerUp", "InputTriggerDown"], ["InputTriggerUp", "InputTriggerDown", .. outputs], [], Imported: true);
+    // The unconnected pins of a mapped controller still belong to Config.
+    // OutputAPI is a device protocol endpoint, not a scalar Blueprint signal.
+    private static Primitive Shade(string type, params string[] outputs)
+    {
+        bool single = type == "AutoJalousie";
+        static Field Number(string name) => new(name, new Scalar(SignalKind.Number));
+        List<Field> inputs = [Port("InputTriggerUp"), Port("InputTriggerDown"), Port("Shade"),
+            Port("EndUp"), Port("EndDown"), Port("AutoShade"), Port("ReactAutoShade"), Port("EnAutoShade"),
+            Port("Safety"), Port("Stop"), Port("InputTrigger"), Port("InputDisable"),
+            Number("ManualPosition"), Number("ManualLamelle"), Number("Gesture")];
+        if (single) inputs.Add(Port("Window"));
+        Field[] result = single ? [.. outputs.Select(Port), Number("OutputPos"), Number("OutputLPos"),
+            Port("OutputAutoShade"), Port("OutputSafety"), Port("OutputLock"), Number("OutputCombined"),
+            Number("TargetPos")] : outputs.Select(Number).ToArray();
+        var settings = single ? ShadingSettings.Fields.ToDictionary(p => p.Key,
+            p => new Parameter(p.Value.Kind) { Inherit = true }) : [];
+        return new(new(type, inputs, result), [], ["InputTriggerUp", "InputTriggerDown", .. outputs],
+            settings, Imported: true, PreserveUnused: true);
+    }
 
     private static Primitive Timer(bool delay)
     {

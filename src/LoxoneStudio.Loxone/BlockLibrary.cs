@@ -24,7 +24,7 @@ public static class BlockLibrary
                     .Order().ToArray();
             var inputs = Fields(spec?.Block.Inputs, incoming);
             var outputs = Fields(spec?.Block.Outputs, outgoing);
-            var other = pins.Select(p => p.Key).Union(spec?.Keys ?? []).Except(inputs).Except(outputs).Order().ToArray();
+            var other = pins.Select(p => p.Key).Union(spec?.Keys ?? []).Union(spec?.Parameters.Keys.AsEnumerable() ?? []).Except(inputs).Except(outputs).Order().ToArray();
             string mode = spec == null ? "Inventory" : Primitive.IsStudio(name) ? "Studio" :
                 spec.Imported ? "Existing" : "Create";
             return new NativeProfile(name, group.Length, mode, inputs, outputs, other);

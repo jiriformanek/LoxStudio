@@ -74,13 +74,43 @@ internal sealed class MiniserverFtp : AsyncFtpClient, IProgramStore
         return buffer.ToArray();
     }
 
+    private async Task<string[]> Listing(string verb, string directory, CancellationToken token)
+    {
+        var bytes = await Receive(verb + " " + directory, 1024 * 1024, token);
+        return Encoding.GetString(bytes).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(line =>
+            {
+                var entry = line.Trim().TrimEnd('/', '\\');
+                // Program names and the "custom" directory have no spaces.
+                // Keep arbitrary app edit names intact in /sys/custom.
+                int separator = directory == "/sys/custom" ? entry.LastIndexOfAny(['/', '\\'])
+                    : entry.LastIndexOfAny(['/', '\\', ' ', '\t']);
+                return entry[(separator + 1)..];
+            }).ToArray();
+    }
+
     async Task<string[]> IProgramStore.List(string directory, CancellationToken token)
     {
         try
         {
-            var bytes = await Receive("NLST " + directory, 1024 * 1024, token);
-            return Encoding.GetString(bytes).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-                .Select(s => s.Trim().TrimEnd('/').Split('/')[^1]).ToArray();
+            if (directory != "/prog") return await Listing("NLST", directory, token);
+
+            string[] names;
+            try { names = await Listing("NLST", directory, token); }
+            catch (FtpCommandException e) when (e.CompletionCode is "500" or "501" or "502" or "504")
+            {
+                return await Listing("LIST", directory, token);
+            }
+            if (names.Any(name => MiniserverProgram.ProgramName.IsMatch(name))) return names;
+
+            // Some Miniservers only enumerate the contents with LIST. Keep
+            // pending uploads visible even if only one listing reports them.
+            var details = await Listing("LIST", directory, token);
+            return details.Concat(names.Except(details, StringComparer.OrdinalIgnoreCase)).ToArray();
+        }
+        catch (FtpCommandException e) when (directory == "/prog" && e.CompletionCode == "550")
+        {
+            throw new InvalidDataException("FTP could not list /prog. Check the directory and your account's FTP permissions.", e);
         }
         catch (FtpCommandException e) when (directory == "/sys/custom" && e.CompletionCode == "550")
         {

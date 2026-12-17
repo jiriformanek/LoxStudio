@@ -27,9 +27,9 @@ public partial class MainWindow
         panel.Children.Add(row);
     }
 
-    private void Row(string name, string detail, string icon, string color, bool highlight, Action pick)
+    private void Row(string name, string detail, string icon, string color, bool highlight, Action pick, Panel? parent = null)
     {
-        var b = Btn(Browser, "", pick, bg: highlight ? "253E40" : "00111111", tip: name);
+        var b = Btn(parent ?? Browser, "", pick, bg: highlight ? "253E40" : "00111111", tip: name);
         b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         var panel = new DockPanel();
         var glyph = Label(icon, color, 14);
@@ -47,21 +47,65 @@ public partial class MainWindow
     private static string Display(JsonElement value) => value.ValueKind == JsonValueKind.Undefined ? "" :
         value.ValueKind == JsonValueKind.String ? value.GetString()! : value.GetRawText();
 
+    private IEnumerable<IGrouping<string, string>> FunctionGroups(string? except = null) =>
+        doc.Program.Functions.Where(p => p.Key != except).OrderBy(p => p.Key, StringComparer.CurrentCultureIgnoreCase)
+            .GroupBy(p => p.Value.Category?.Trim() ?? "", p => p.Key, StringComparer.CurrentCultureIgnoreCase)
+            .OrderBy(g => g.Key.Length == 0).ThenBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase);
+
+    private void ChangeMember(Member kind, string? old, Action change)
+    {
+        // Adding a port and naming it should not rebuild the entire native house.
+        // Fall back to the compiler if the old port participates in any logic.
+        bool input = kind == Member.Input;
+        bool reuse = kind != Member.Parameter && projection != null && projected == (original, doc, doc.Revision) &&
+            (old == null || !doc.Graph.Wires.Any(w => input ? w.From == "in." + old : w.To == "out." + old) &&
+                !doc.Program.Instances.Any(c => c.Function == doc.Active && (input ? c.Inputs : c.Outputs).ContainsKey(old)) &&
+                !doc.Program.Functions.Values.Any(g => g.Nodes.Values.Any(n => n.Call == doc.Active)));
+        doc.Change(change);
+        if (!reuse) return;
+        foreach (var calls in projection!.Calls.Values)
+            for (int i = 0; i < calls.Count; i++)
+                if (calls[i].Name == doc.Active) calls[i] = calls[i].WithInterface(doc.Graph);
+        projected = (original, doc, doc.Revision);
+    }
+
+    private void AddMember(Member kind)
+    {
+        Flush();
+        var names = kind == Member.Parameter ? doc.Graph.Parameters.Keys.AsEnumerable() :
+            (kind == Member.Input ? doc.Graph.Inputs : doc.Graph.Outputs).Keys;
+        string key = BlueprintDocument.Unique(kind.ToString().ToLowerInvariant(), names);
+        ChangeMember(kind, null, () => doc.SetMember(kind, null, key, kind == Member.Parameter ? new(SignalKind.Duration) : null));
+        Pick(key, kind);
+    }
+
     private void BuildBrowser()
     {
         Browser.Children.Clear();
-        Heading(Browser, "Functions", () => { Edit(doc.NewFunction, true); Surface.Fit(); });
-        foreach (var name in doc.Program.Functions.Keys)
-            Row(name, "", "\uE8F1", Mint, doc.Active == name, () => Switch(name));
-        void List(Member kind, string title, IEnumerable<string> names, string icon)
+        FunctionLibrary.Children.Clear();
+        FunctionProperties.Content = Label(doc.Active + "   ·   Properties", Mint, 14);
+        foreach (var category in FunctionGroups())
         {
-            Heading(Browser, title, () =>
+            if (category.Key.Length > 0 || doc.Program.Functions.Values.Any(f => !string.IsNullOrWhiteSpace(f.Category)))
+                Heading(FunctionLibrary, category.Key.Length == 0 ? "Uncategorized" : category.Key);
+            foreach (var name in category)
+                Row(name, "", "\uE8F1", Mint, doc.Active == name, () => Switch(name), FunctionLibrary);
+        }
+        if (!doc.Program.Functions.ContainsKey(RoomShadeTemplate))
+        {
+            Heading(FunctionLibrary, "Templates");
+            Btn(FunctionLibrary, RoomShadeTemplate, () =>
             {
                 Flush();
-                string key = BlueprintDocument.Unique(kind.ToString().ToLowerInvariant(), names);
-                Edit(() => doc.SetMember(kind, null, key, kind == Member.Parameter ? new(SignalKind.Duration) : null));
-                Pick(key, kind);
-            });
+                var additions = ShadeTemplate();
+                Edit(() => AddDefinitions(additions), true);
+                Switch(RoomShadeTemplate);
+                Surface.Fit();
+            }, "A7C9FF", icon: "\uE710", tip: "Add an editable shading function with two buttons and two motor outputs");
+        }
+        void List(Member kind, string title, IEnumerable<string> names, string icon)
+        {
+            Heading(Browser, title, () => AddMember(kind));
             foreach (var key in names)
             {
                 string detail = kind == Member.Parameter ? "" :
@@ -69,7 +113,7 @@ public partial class MainWindow
                 if (kind == Member.Parameter)
                 {
                     var p = doc.Graph.Parameters[key];
-                    detail = p.Default.ValueKind == JsonValueKind.Undefined ? "required" :
+                    detail = p.Default.ValueKind == JsonValueKind.Undefined ? (p.Required ? "required" : "Config") :
                         Display(p.Default) + (p.Type == SignalKind.Duration ? " s" : "");
                 }
                 Row(key, detail, icon, kind == Member.Parameter ? "8DBAFF" : Mint,
@@ -94,6 +138,31 @@ public partial class MainWindow
         foreach (var (item, i) in doc.Program.Instances.Select((p, i) => (p, i)))
             if (item.Function == doc.Active)
                 Row(item.DisplayName, "", "\uE7C3", "E6B574", page == i, () => Pick(null, instance: i));
+        foreach (var (name, open) in PageUses())
+            Row(name, "", "\uE7C3", "E6B574", false, open);
+    }
+
+    private IEnumerable<(string Title, Action Open)> PageUses()
+    {
+        if (original == null || doc.Program.Pages == null) yield break;
+        foreach (var entry in entries)
+        {
+            if (entry.Id == null || !doc.Program.Pages.TryGetValue(entry.Id, out var design)) continue;
+            var matches = design.Nodes.Where(n => n.Value.Call == doc.Active).ToArray();
+            foreach (var (key, _) in matches)
+            {
+                string title = matches.Length == 1 ? entry.Title : $"{entry.Title} · {key}";
+                yield return (title, () =>
+                {
+                    OpenWorkspace(entry);
+                    if (Scene == null || !NativeSurface.PageEditable) return;
+                    var block = Scene.Blocks.Values.FirstOrDefault(b => b.Call?.Id == key && Scene.Sources[b.Id] == entry.Id);
+                    if (block == null) return;
+                    InspectPage(block.Id);
+                    NativeSurface.Reveal(block.Id);
+                });
+            }
+        }
     }
 
     private void Explain(string text)
@@ -144,9 +213,9 @@ public partial class MainWindow
         Inspector.Children.Add(options);
     }
 
-    private void Form(Action change, string? remove = null, Action? delete = null)
+    private void Form(Action change, string? remove = null, Action? delete = null, Action<Action>? commit = null)
     {
-        apply = () => doc.Change(change);
+        apply = () => (commit ?? doc.Change)(change);
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 18, 0, 0) };
         Btn(bar, "Apply", Flush, Mint, "234038", "\uE73E");
         Btn(bar, "Cancel", () => { pending = false; Render(); });
@@ -160,21 +229,47 @@ public partial class MainWindow
     }
 
     private Action<Dictionary<string, JsonElement>> Arguments(Dictionary<string, Parameter> schema,
-        Dictionary<string, JsonElement> args, bool references)
+        Dictionary<string, JsonElement> args, bool references, bool shading = false,
+        Dictionary<string, string>? inherited = null)
     {
+        var expose = new Dictionary<string, Parameter>();
         var entries = new List<(string Key, SignalKind Type, TextBox Box)>();
         if (schema.Count > 0) Heading(Inspector, references ? "Arguments" : "Overrides");
         foreach (var (key, p) in schema)
         {
-            var box = Field(key + (p.Type == SignalKind.Duration ? "  ·  seconds" : "  ·  " + p.Type),
+            var descriptor = shading || p.Inherit == true ? ShadingSettings.Fields.GetValueOrDefault(key) : null;
+            var caption = descriptor == null ? key : descriptor.Caption + (descriptor.Caption == key ? "" : " · " + key);
+            var box = Field(caption + (p.Type == SignalKind.Duration ? "  ·  seconds" : descriptor == null ? "  ·  " + p.Type : ""),
                 Display(args.GetValueOrDefault(key)));
-            if (references) Choices(box, doc.Graph.Parameters.Where(k => k.Value.Type == p.Type).Select(k => "$" + k.Key));
+            if (references && descriptor != null)
+            {
+                var links = doc.Graph.Parameters.Where(k => k.Value.Type == p.Type).Select(k => "$" + k.Key).ToList();
+                var row = new WrapPanel { Margin = new(0, 3, 0, 2) };
+                if (links.Count > 0)
+                {
+                    var pick = new ComboBox { ItemsSource = links, Width = 128, ToolTip = "Bind a function parameter" };
+                    pick.SelectionChanged += (_, _) => { if (pick.SelectedItem is string link) box.Text = link; };
+                    row.Children.Add(pick);
+                }
+                Btn(row, "Expose", () =>
+                {
+                    var name = BlueprintDocument.Unique(key, doc.Graph.Parameters.Keys.Concat(expose.Keys));
+                    expose[name] = p;
+                    box.Text = "$" + name;
+                }, Mint, tip: "Make this setting a parameter of the current function on Apply").Padding = new(6, 3, 6, 3);
+                Inspector.Children.Add(row);
+            }
+            else if (references) Choices(box, doc.Graph.Parameters.Where(k => k.Value.Type == p.Type).Select(k => "$" + k.Key));
             if (p.Type == SignalKind.Boolean) Choices(box, ["true", "false", ""]);
             if (p.Default.ValueKind != JsonValueKind.Undefined) Explain("Default   " + Display(p.Default));
+            else if (p.Inherit == true && !references) Explain("Config   " + (inherited?.GetValueOrDefault(key) ?? "inherited"));
+            else if (p.Required && !references) Explain("Required");
             entries.Add((key, p.Type, box));
         }
         return target =>
         {
+            foreach (var (name, setting) in expose)
+                if (entries.Any(e => e.Box.Text.Trim() == "$" + name)) doc.Graph.Parameters.TryAdd(name, setting);
             foreach (var (key, type, box) in entries)
             {
                 var value = BlueprintDocument.Value(box.Text, type, references ? doc.Graph : null);
@@ -194,6 +289,7 @@ public partial class MainWindow
             var link = doc.Graph.Wires.First(w => w.To == pin);
             TitleLine("Connection", "Signal");
             Explain(link.From + "\n  ↓\n" + pin);
+            ConnectorButton(Surface, link);
             Btn(Inspector, "Disconnect", DeleteSelection, Red, icon: "\uE71B");
         }
         else if (page >= 0) PageDetails(doc.Program.Instances[page]);
@@ -202,7 +298,8 @@ public partial class MainWindow
         {
             var input = selected == "in";
             TitleLine(input ? "Inputs" : "Outputs", "Interface");
-            Explain("Select a pin to rename or remove it. Use + in the sidebar to add a pin.");
+            Explain("Select a port to edit its name, type or tooltip.");
+            Btn(Inspector, input ? "+ Add input" : "+ Add output", () => AddMember(input ? Member.Input : Member.Output), Mint, "234038");
             foreach (var key in (input ? doc.Graph.Inputs : doc.Graph.Outputs).Keys)
                 Btn(Inspector, key, () => Pick(key, input ? Member.Input : Member.Output), Mint);
         }
@@ -211,7 +308,14 @@ public partial class MainWindow
         {
             TitleLine(doc.Active, "Function");
             var name = Field("Name", doc.Active);
-            Form(() => doc.RenameFunction(name.Text.Trim()), doc.Program.Functions.Count > 1 ? "Remove function" : null,
+            var category = Field("Category  ·  optional", doc.Graph.Category ?? "");
+            var categories = FunctionGroups().Select(g => g.Key).Where(k => k.Length > 0).ToArray();
+            if (categories.Length > 0) Choices(category, categories.Append(""));
+            Form(() =>
+            {
+                doc.RenameFunction(name.Text.Trim());
+                doc.Program.Functions[doc.Active] = doc.Graph with { Category = category.Text.Trim() is { Length: > 0 } c ? c : null };
+            }, doc.Program.Functions.Count > 1 ? "Remove function" : null,
                 () => { Edit(doc.RemoveFunction, true); Surface.Fit(); });
             Heading(Inspector, "Interface");
             static string Count(int n, string noun) => n + " " + noun + (n == 1 ? "" : "s");
@@ -230,6 +334,13 @@ public partial class MainWindow
                     Explain("  " + key + "     " + Display(value) +
                         (doc.Graph.Parameters.GetValueOrDefault(key)?.Type == SignalKind.Duration ? " s" : ""));
             }
+            foreach (var (title, open) in PageUses())
+            {
+                count++;
+                var button = Btn(Inspector, "Page " + title, open, "E4EBF6", "232A36", "\uE7C3");
+                button.HorizontalContentAlignment = HorizontalAlignment.Left;
+                button.Margin = new(0, 6, 0, 0);
+            }
             if (count == 0) Explain("Add a page instance in the sidebar or call this function from another graph.");
             Heading(Inspector, "Canvas");
             Explain("Drag between pins to connect. Right-click a destination pin to disconnect. Select a block to edit its settings.");
@@ -240,14 +351,15 @@ public partial class MainWindow
     {
         TitleLine(old, kind.ToString());
         var name = Field("Name", old);
-        TextBox? type = null, value = null;
+        TextBox? type = null, value = null, tooltip = null;
         if (kind == Member.Parameter)
         {
             var p = doc.Graph.Parameters[old];
             type = Field("Type", p.Type.ToString());
             Choices(type, ["Duration", "Boolean", "Number"]);
             value = Field("Default value", Display(p.Default));
-            Explain("Leave blank for a required argument. Durations use seconds.");
+            Explain(p.Inherit == true ? "Leave blank to inherit the controller setting." :
+                "Leave blank for a required argument. Durations use seconds.");
         }
         else
         {
@@ -255,6 +367,13 @@ public partial class MainWindow
             type = Field("Signal type", current.ToString());
             Choices(type, ["Boolean", "Number", "Execution"]);
             Explain("Use Execution inside functions. Connect Event or Pulse at hardware boundaries.");
+            var path = (kind == Member.Input ? "in." : "out.") + old;
+            tooltip = Field("Tooltip · optional", doc.Graph.PortTooltips?.GetValueOrDefault(path) ?? "");
+            tooltip.TextWrapping = TextWrapping.Wrap;
+            tooltip.MinHeight = 60;
+            tooltip.MaxHeight = 150;
+            tooltip.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            Explain("Shown on every call. Leave blank for automatic help.");
         }
         Form(() =>
         {
@@ -268,17 +387,23 @@ public partial class MainWindow
                     "Execution" when kind != Member.Parameter => SignalKind.Execution,
                     _ => throw new InvalidDataException("Choose a listed type.")
                 };
-                parameter = new(signal, value == null ? default : BlueprintDocument.Value(value.Text, signal));
+                var fallback = value == null ? default : BlueprintDocument.Value(value.Text, signal);
+                parameter = new(signal, fallback)
+                {
+                    Inherit = kind == Member.Parameter && fallback.ValueKind == JsonValueKind.Undefined
+                        ? doc.Graph.Parameters[old].Inherit : null
+                };
             }
             var key = name.Text.Trim();
-            doc.SetMember(kind, old, key, parameter);
+            doc.SetMember(kind, old, key, parameter, tooltip?.Text, original?.Index);
             selected = key;
-        }, "Remove " + kind.ToString().ToLowerInvariant());
+        }, "Remove " + kind.ToString().ToLowerInvariant(), commit: change => ChangeMember(kind, old, change));
     }
 
     private void NodeDetails(string old, Node node)
     {
-        TitleLine(node.Label ?? old, node.Native ?? ("Call  /  " + node.Call));
+        TitleLine(node.Native != null ? BlockNames.Title(node.Native, old, node.Label) : old,
+            node.Native != null ? BlockNames.Display(node.Native) : "Call  /  " + node.Call);
         var name = Field("Node ID", old);
         TextBox? label = null, match = null, variable = null, scope = null;
         bool imported = false;
@@ -288,6 +413,10 @@ public partial class MainWindow
             var spec = Primitive.Get(node.Native);
             imported = spec.Imported;
             schema = new(spec.Parameters);
+            if (node.Native == "AutoJalousie")
+                Explain("One blind. OutputUp and OutputDown drive the motor. Blank settings keep this blind’s Config values.");
+            if (node.Native == "CentralShade")
+                Explain("Controls an assigned group. OutOpen and OutClose count blinds. Use Automatic Shading for motor outputs.");
             if (spec.Keys.Contains("Remanence")) schema["Remanence"] = new(SignalKind.Boolean);
             if (Primitive.IsVariable(node.Native))
             {
@@ -323,7 +452,7 @@ public partial class MainWindow
             schema = fn.Parameters;
             Btn(Inspector, "Open " + node.Call, () => Switch(node.Call), Mint);
         }
-        var args = Arguments(schema, node.Args, true);
+        var args = Arguments(schema, node.Args, true, node.Native == "AutoJalousie");
         Form(() =>
         {
             var next = node;

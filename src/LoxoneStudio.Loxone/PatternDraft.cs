@@ -39,6 +39,7 @@ public static class PatternDraft
             }
             foreach (var (key, p) in spec.Parameters)
             {
+                if (p.Inherit == true && project.Hardware.Port(id, key)?.DefaultValue == null) continue;
                 if (key == "Input2" && project.Hardware.Port(id, key) is { } pin && project.Hardware.Drivers(pin.Id).Any())
                     continue;
                 Argument(key, p.Type);

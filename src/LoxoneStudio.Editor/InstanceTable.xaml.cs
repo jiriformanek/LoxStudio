@@ -31,7 +31,7 @@ public partial class InstanceTable : Window
         Owner = owner;
         this.batch = batch;
         FunctionName.Text = "FUNCTION    /    " + batch.Function;
-        parameter = batch.Graph.Parameters.FirstOrDefault(p => p.Value.Default.ValueKind == JsonValueKind.Undefined).Key
+        parameter = batch.Graph.Parameters.FirstOrDefault(p => p.Value.Required).Key
             ?? batch.Graph.Parameters.Keys.FirstOrDefault();
         Bulk.Visibility = parameter == null ? Visibility.Collapsed : Visibility.Visible;
         Body.ScrollChanged += (_, e) =>
@@ -329,7 +329,7 @@ public partial class InstanceTable : Window
         var field = new TextBox { Text = row.Values.GetValueOrDefault(key, ""), MinHeight = 34,
             VerticalContentAlignment = VerticalAlignment.Center };
         System.Windows.Automation.AutomationProperties.SetName(field, $"{row.Call.DisplayName} {key}");
-        var hint = Text(p.Default.ValueKind == JsonValueKind.Undefined ? "Required" : p.Default.GetRawText(), Gray);
+        var hint = Text(p.Default.ValueKind == JsonValueKind.Undefined ? (p.Required ? "Required" : "Config") : p.Default.GetRawText(), Gray);
         hint.Margin = new(10, 0, 0, 0);
         hint.IsHitTestVisible = false;
         void Sync()

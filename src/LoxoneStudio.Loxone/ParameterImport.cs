@@ -63,7 +63,7 @@ internal sealed class ParameterImport
                 args.Add(name, value);
         }
         foreach (var (name, p) in function.Parameters)
-            if (p.Default.ValueKind == JsonValueKind.Undefined && !args.ContainsKey(name))
+            if (p.Required && !args.ContainsKey(name))
                 throw new InvalidDataException($"No native setting supplies required parameter {name}.");
         return call with { Args = args };
     }

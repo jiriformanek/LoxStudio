@@ -18,10 +18,14 @@ public partial class MainWindow
 
     private void FilterLibrary()
     {
+        FrameworkElement? heading = null;
         foreach (FrameworkElement row in LibraryList.Children)
-            row.Visibility = NodeSearch.Text.Length == 0 || row.Tag is string name &&
-                name.Contains(NodeSearch.Text.Trim(), StringComparison.OrdinalIgnoreCase)
-                ? Visibility.Visible : Visibility.Collapsed;
+        {
+            if (row is not Button) { heading = row; heading.Visibility = Visibility.Collapsed; continue; }
+            bool match = row.Tag is string name && name.Contains(NodeSearch.Text.Trim(), StringComparison.OrdinalIgnoreCase);
+            row.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
+            if (heading != null && match) heading.Visibility = Visibility.Visible;
+        }
         NodeScroll.ScrollToTop();
     }
 
@@ -49,7 +53,11 @@ public partial class MainWindow
 
     private void ArrangeGraph()
     {
-        Edit(() => doc.Program.Functions[doc.Active] = GraphEdits.Arrange(doc.Program, doc.Active), true);
+        Flush();
+        var positions = Surface.AutoPositions();
+        bool current = projected == (original, doc, doc.Revision);
+        Edit(() => doc.Program.Functions[doc.Active] = doc.Graph with { Layout = positions }, true);
+        if (current) projected = (original, doc, doc.Revision);
         Surface.Fit();
     }
 
@@ -268,7 +276,7 @@ public partial class MainWindow
         var seed = new TestScenario(doc.Active, [new(doc.Graph.Inputs.Keys.ToDictionary(k => k, _ => 0m), 0,
             doc.Graph.Outputs.Keys.ToDictionary(k => k, _ => 0m))])
         {
-            Args = doc.Graph.Parameters.Where(p => p.Value.Default.ValueKind == JsonValueKind.Undefined)
+            Args = doc.Graph.Parameters.Where(p => p.Value.Required)
                 .ToDictionary(p => p.Key, p => p.Value.Type == Core.SignalKind.Boolean ?
                     JsonSerializer.SerializeToElement(false) : JsonSerializer.SerializeToElement(1))
         };

@@ -7,6 +7,158 @@ namespace LoxoneStudio.Tests;
 
 public class ShadingTests
 {
+    [Fact]
+    public void RoomShadeExposesTwoButtonInputsAndTwoMotorOutputsWithInheritedConfig()
+    {
+        var program = SubgraphTests.Example("shade-control");
+        var room = program.Functions["Room Shade"];
+        Assert.Equal(["up", "down"], room.Inputs.Keys);
+        Assert.Equal(["motorUp", "motorDown"], room.Outputs.Keys);
+        var spec = Primitive.Get("AutoJalousie");
+        Assert.Equal(23, spec.Parameters.Count);
+        Assert.Equal(16, spec.Block.Inputs.Count);
+        Assert.Equal(15, Primitive.Get("CentralShade").Block.Inputs.Count);
+        Assert.All(spec.Parameters.Keys, key => Assert.True(room.Parameters[key].Inherit));
+        var pins = spec.Block.Inputs.Concat(spec.Block.Outputs).Select(f => f.Name).Concat(spec.Parameters.Keys);
+        var source = NativeProject.Parse(Encoding.UTF8.GetBytes($"""
+            <ControlList Version="285"><C Type="Document" U="root"><C Type="Page" Title="A" U="p">
+              <C Type="InputRef" Ref="a" U="s"><Co K="Q" U="up"/><Co K="AQ" U="down"/></C>
+              <C Type="DigitalIn" U="a"/>
+              <C Type="AutoJalousie" U="blind">
+                {string.Concat(pins.Select(key => new XElement("Co", new XAttribute("K", key), new XAttribute("U", key),
+                    key == "TimeEnd" ? new XAttribute("Def", "36") : null)))}
+              </C>
+              <C Type="CentralShade" U="group" rec="blind"/>
+              <C Type="Sink" U="motor"><Co K="I1" U="raise"><In Input="OutputUp"/></Co>
+                <Co K="I2" U="lower"><In Input="OutputDown"/></Co></C>
+            </C></C></ControlList>
+            """));
+        var design = new PageDesign();
+        var node = design.Nodes["room"] = new(Call: "Room Shade");
+        design.Adoptions["room"] = new() { ["root.blind"] = "blind" };
+        design.Feeds["room.in.up"] = new([], ["up"]);
+        design.Feeds["room.in.down"] = new([], ["down"]);
+        program = program with { Pages = new() { ["p"] = design } };
+        NativeProject Compile() => SubgraphCompiler.Compile(source, SubgraphProgram.Parse(program.ToJson())).Project;
+        var first = Compile();
+        Assert.Empty(first.Index.Problems);
+        Assert.Equal("36", first.Index.Connectors["TimeEnd"].DefaultValue);
+        Assert.Null(first.Index.Connectors["TimeEndDown"].DefaultValue);
+        Assert.Contains(first.Index.Connections, c => c.Source.Id == "OutputUp" && c.Target.Id == "raise");
+        Assert.Contains(first.Index.Connections, c => c.Source.Id == "OutputDown" && c.Target.Id == "lower");
+        foreach (var target in new[] { "InputTriggerUp", "InputTriggerDown", "EndUp", "EndDown", "Shade", "AutoShade", "ReactAutoShade" })
+            Assert.Single(first.Index.Connections, c => c.Target.Id == target);
+        var roundTrip = BlueprintCode.Read(program, "Room Shade", BlueprintCode.Write(program, "Room Shade"));
+        Assert.Equal(first.ToBytes(), SubgraphCompiler.Compile(source, roundTrip).Project.ToBytes());
+        node.Args["TimeEnd"] = JsonSerializer.SerializeToElement(47.5);
+        Assert.Equal("TimeEnd default", Assert.Single(first.CompareTo(Compile())).Change);
+        node.Args.Clear();
+        foreach (var key in spec.Parameters.Keys) node.Args[key] = JsonSerializer.SerializeToElement(1);
+        Assert.Equal(23, first.CompareTo(Compile()).Count);
+        node.Args["Dir"] = JsonSerializer.SerializeToElement(400);
+        Assert.Throws<InvalidDataException>(() => Compile());
+        node.Args.Clear();
+        design.ShadeGroups = new() { ["group"] = [] };
+        Assert.Equal("Assigned blinds", Assert.Single(first.CompareTo(Compile())).Change);
+        design.ShadeGroups["group"] = ["group"];
+        Assert.Throws<InvalidDataException>(() => Compile());
+    }
+
+    [Theory]
+    [InlineData("up", 1, "stepUp")]
+    [InlineData("down", 1, "stepDown")]
+    [InlineData("up", 2, "horizontalShade")]
+    [InlineData("down", 2, "automaticMode")]
+    [InlineData("up", 3, "morning")]
+    [InlineData("down", 3, "")]
+    [InlineData("up", 0, "fullyUp")]
+    [InlineData("down", 0, "fullyDown")]
+    public void ButtonPairEmitsOneCommand(string direction, int clicks, string command)
+    {
+        var call = new PageCall("Test", "ShadeControl", [], []);
+        call.Args["hold"] = JsonSerializer.SerializeToElement(0.35m);
+        var program = SubgraphTests.Example("shade-control") with { Instances = [call] };
+        var buttons = SubgraphCompiler.Preview(program, true).Single().Blocks.Where(b => b.NativeType == "LongClick").ToArray();
+        Assert.Equal(2, buttons.Length);
+        Assert.All(buttons, b => Assert.Equal(0.35m, b.Settings["Max"].GetDecimal()));
+        var sim = new GraphSimulation(program);
+        var ports = program.Functions["ShadeControl"].Outputs.Keys;
+        Assert.Equal(7, ports.Count);
+        void Check(string active = "")
+        {
+            foreach (var pin in ports)
+                Assert.Equal(active == pin ? 1m : 0m, sim.Read(0, "root.out." + pin));
+        }
+        void Press(int value) => sim.Apply((0, "root.in." + direction, value));
+        if (clicks == 0)
+        {
+            Press(1);
+            sim.Advance(0.34m);
+            Check();
+            sim.Advance(0.01m);
+            Check(command);
+            sim.Advance(0.3m);
+            Check();
+            Press(0);
+        }
+        else
+        {
+            for (int i = 0; i < clicks; i++)
+            {
+                Press(1);
+                sim.Advance(0.05m);
+                Press(0);
+                sim.Advance(0.12m);
+                Check();
+            }
+            sim.Advance(0.38m);
+            Check(command);
+        }
+        sim.Advance(0.1m);
+        Check();
+        sim.Advance(0.4m);
+        Check();
+    }
+
+    [Fact]
+    public void AutomaticModeLatchesAndReactivatesAfterDelay()
+    {
+        var program = SubgraphTests.Example("shade-control") with { Instances = [new("Test", "ShadeAuto", [], [])] };
+        var sim = new GraphSimulation(program);
+        sim.Apply((0, "root.in.enable", 1));
+        sim.Apply((0, "root.in.enable", 0));
+        Assert.Equal(1, sim.Read(0, "root.out.autoRequest"));
+        Assert.Equal(0, sim.Read(0, "root.out.reactivate"));
+        sim.Advance(1);
+        Assert.Equal(1, sim.Read(0, "root.out.reactivate"));
+        sim.Advance(10);
+        Assert.Equal(0, sim.Read(0, "root.out.reactivate"));
+        sim.Apply((0, "root.in.reset", 1));
+        Assert.Equal(0, sim.Read(0, "root.out.autoRequest"));
+    }
+
+    [Fact]
+    public void WakeWaitsForPermissionAndResetClearsTheRememberedRequest()
+    {
+        var program = SubgraphTests.Example("shade-control") with { Instances = [new("Test", "ShadeWake", [], [])] };
+        var simulation = new GraphSimulation(program);
+        decimal Pulse() => simulation.Read(0, "root.out.pulse");
+        simulation.Apply((0, "root.in.wake", 1));
+        simulation.Apply((0, "root.in.wake", 0));
+        simulation.Advance(10);
+        Assert.Equal(0, Pulse());
+        simulation.Restart(true);
+        simulation.Apply((0, "root.in.permitted", 1));
+        Assert.Equal(1, Pulse());
+        simulation.Advance(0.49m);
+        Assert.Equal(1, Pulse());
+        simulation.Advance(0.01m);
+        Assert.Equal(0, Pulse());
+        simulation.Apply((0, "root.in.reset", 1), (0, "root.in.permitted", 0));
+        simulation.Apply((0, "root.in.reset", 0), (0, "root.in.permitted", 1));
+        Assert.Equal(0, Pulse());
+    }
+
     // An existing actuator profile and an unrelated click detector. The detector
     // on the same page must not be adopted as one of the direction buttons.
     private const string Template = """

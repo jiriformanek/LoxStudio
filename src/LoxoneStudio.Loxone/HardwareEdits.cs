@@ -10,7 +10,8 @@ internal sealed class HardwareEdits(NativeProject source)
     private readonly HashSet<string> outputs = [];
 
     public Action<XElement> Prepare(string pageId, PageGraph graph,
-        Action<NativeNode, string, XElement>? readSetting = null, HashSet<XElement>? claimed = null)
+        Action<NativeNode, string, XElement>? readSetting = null, HashSet<XElement>? claimed = null,
+        Action<string, string>? observeBlock = null)
     {
         var call = graph.Instance;
         var edits = new List<Action<XElement>>();
@@ -24,7 +25,7 @@ internal sealed class HardwareEdits(NativeProject source)
         return page =>
         {
             foreach (var edit in edits) edit(page);
-            NativeEmitter.Emit(page, source.Index, graph, changed, readSetting, claimed);
+            NativeEmitter.Emit(page, source.Index, graph, changed, readSetting, claimed, observeBlock: observeBlock);
         };
 
         void Plan(string name, Binding binding, bool input)

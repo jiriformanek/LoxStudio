@@ -52,12 +52,16 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
     public Action<string> ZoomChanged = _ => { };
     public Action<string>? MonitorPin { get; set; }
     public string? MonitoredPin { get; set; }
+    internal bool HasPin(string path) => pins.ContainsKey(path);
     public IReadOnlyDictionary<string, LiveValue> Readings { get; set; } = new Dictionary<string, LiveValue>();
+    internal Dictionary<string, string> BlockReadings { get; } = [];
     public NodePosition Center => new((ActualWidth / 2 - offset.X) / scale - 110,
         (ActualHeight / 2 - offset.Y) / scale - 65);
 
     public BlueprintCanvas()
     {
+        helpDelay.Tick += (_, _) => ShowHelp();
+        IsVisibleChanged += (_, _) => TrackHelp(null);
         Focusable = true;
         ClipToBounds = true;
         SnapsToDevicePixels = false;
@@ -78,17 +82,19 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
         signalColors.Clear();
         linked.Clear();
         var graph = doc.Graph;
+        BindConnectors(graph.Wires, graph.Connectors, w => new(w.From, w.To));
         void Add(string id, string name, string type, string color, IEnumerable<string> left,
             IEnumerable<string> right, NodePosition initial, string[] args)
         {
             var a = left.ToArray();
             var b = right.ToArray();
             var pos = graph.Layout?.GetValueOrDefault(id) ?? initial;
-            double width = id is "in" or "out" ? 156 : type is "AutoJalousie" or "CentralShade" ? 256 : 224;
+            double width = id is "in" or "out" ? 156 : type is "AutoJalousie" or "CentralShade" ? 340 : 224;
             int rows = Math.Max(1, Math.Max(a.Length, b.Length));
             var box = new Rect(pos.X, pos.Y, width, 59 + 29 * rows + (args.Length > 0 ? 13 + 22 * args.Length : 0));
             var ports = new List<Pin>();
-            double rightWidth = b.Any(label => label.Length > 6) ? 96 : 56;
+            double rightWidth = type is "AutoJalousie" or "CentralShade" ? 143 :
+                b.Any(label => label.Length > 6) ? 96 : 56;
             void Side(string[] names, bool source)
             {
                 for (int i = 0; i < names.Length; i++)
@@ -121,6 +127,8 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
             var initial = new NodePosition(215 + n % columns * 284, n / columns * 262);
             n++;
             string[] args = node.Args.Select(a => a.Key + "   " + a.Value).ToArray();
+            if (node.Native == "AutoJalousie" && args.Length > 4)
+                args = [.. args.Take(3), $"+ {args.Length - 3} more in Details"];
             if (Primitive.IsVariable(node.Native))
                 args = [$"{node.Scope ?? Scope.Local}   {node.Variable ?? key}", .. args];
             if (node.Call != null && doc.Program.Functions.TryGetValue(node.Call, out var call))
@@ -133,7 +141,7 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
                     "LightController2" or "CentralShade" or "AutoJalousie" => "FFBE62",
                     "Monoflop" or "OnPulseDelay" or "LongClick" or "MultiClick" => "75AEFF", _ => "C99AFF"
                 };
-                Add(key, node.Label ?? key, type, color, Names(block.Inputs), Names(block.Outputs), initial, args);
+                Add(key, BlockNames.Title(type, key, node.Label), type, color, Names(block.Inputs), Names(block.Outputs), initial, args);
             }
             else Add(key, key, type, "FF767E", [], [], initial, args);
         }
@@ -144,10 +152,28 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
 
     private void Rewire()
     {
+        TrackHelp(null);
+        hoveredWire = null;
         lines.Clear();
-        foreach (var wire in doc.Graph.Wires)
-            if (pins.TryGetValue(wire.From, out var from) && pins.TryGetValue(wire.To, out var to))
+        PlaceConnectors();
+        var wires = pageWires ?? doc.Graph.Wires;
+        if (wires.Count > 0 && (pageWires == null || PageEditable) && moving == null && movingGroup == null)
+        {
+            RouteWires(wires);
+            return;
+        }
+        foreach (var wire in wires)
+            if (!connectors.ContainsKey(wire) && pins.TryGetValue(wire.From, out var from) && pins.TryGetValue(wire.To, out var to))
                 lines.Add((wire, Curve(from.At, to.At)));
+    }
+
+    private static double Bend(Point a, Point b) => Math.Clamp((b.X - a.X) * .55, 36, 200);
+
+    private (Point Center, Vector Direction) RouteMiddle(Wire wire, Geometry curve)
+    {
+        var route = PathGeometry.CreateFromGeometry(curve);
+        route.GetPointAtFractionLength(.5, out var center, out var tangent);
+        return (center, new(tangent.X, tangent.Y));
     }
 
     private Geometry Curve(Point a, Point b)
@@ -156,7 +182,7 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
         using (var ctx = g.Open())
         {
             ctx.BeginFigure(a, false, false);
-            double bend = Math.Clamp((b.X - a.X) * .55, 36, 200);
+            double bend = Bend(a, b);
             if (b.X > a.X + 28)
                 ctx.BezierTo(new(a.X + bend, a.Y), new(b.X - bend, b.Y), b, true, true);
             else
@@ -181,8 +207,9 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
 
     public void Fit()
     {
-        if (cards.Count == 0 || ActualWidth < 1 || ActualHeight < 1) return;
-        var bounds = cards.Select(c => c.Box).Concat(lines.Select(l => l.Curve.Bounds)).Aggregate(Rect.Union);
+        if (cards.Count == 0 && Frames.Count == 0 || ActualWidth < 1 || ActualHeight < 1) return;
+        var bounds = cards.Select(c => c.Box).Concat(lines.Select(l => l.Curve.Bounds)).Concat(Frames.Values).Aggregate(Rect.Union);
+        foreach (var tag in tags) bounds.Union(tag.Box);
         scale = Math.Clamp(Math.Min((ActualWidth - 68) / bounds.Width, (ActualHeight - 100) / bounds.Height), .025, 1.22);
         offset = new((ActualWidth - bounds.Width * scale) / 2 - bounds.Left * scale,
             (ActualHeight - bounds.Height * scale) / 2 - bounds.Top * scale);
@@ -200,6 +227,7 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
 
     private void UpdatedView()
     {
+        TrackHelp(null);
         ZoomChanged($"{scale:P0}");
         InvalidateVisual();
     }
@@ -227,11 +255,17 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
                   TextAlignment = right ? TextAlignment.Right : TextAlignment.Left };
             dc.DrawText(text, new(x, y));
         }
+        DrawSections(dc);
         DrawGroups(dc);
         string Signal(string path) => signalColors[path];
+        var activeWire = draggingTag?.Wire ?? hoveredWire ?? (hover == null ? PageWire ??
+            (SelectedTarget == null ? null : lines.FirstOrDefault(l => l.Wire.To == SelectedTarget).Wire) : null);
+        var emphasis = new Dictionary<string, string>();
+        var lit = new List<(Wire Wire, Geometry Path, string Color)>();
+        bool tracing = activeWire != null || hover != null || Selected != null;
         foreach (var (wire, path) in lines)
         {
-            if (MonitorPin != null)
+            if (MonitorPin != null && activeWire != wire && hover != wire.From && hover != wire.To)
             {
                 bool active = Readings.TryGetValue(wire.From, out var value) && value.Active;
                 bool selectedWire = MonitoredPin == wire.From || MonitoredPin == wire.To;
@@ -240,11 +274,20 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
                     active ? 4 : 2.5), path);
                 continue;
             }
-            bool hot = SelectedTarget == wire.To || hover == wire.From || hover == wire.To;
-            bool focus = Selected != null && (wire.From.StartsWith(Selected + ".") || wire.To.StartsWith(Selected + "."));
+            bool hot = activeWire == wire || hover == wire.From || hover == wire.To;
+            bool focus = activeWire == null && hover == null && Selected != null &&
+                (wire.From.StartsWith(Selected + ".", StringComparison.Ordinal) || wire.To.StartsWith(Selected + ".", StringComparison.Ordinal));
+            if (hot || focus)
+            {
+                string color = hot && ConnectorNumber(wire) is int pair ? PairColor(pair) : hot ? "FFDA79" : wire.From.StartsWith(Selected + ".", StringComparison.Ordinal) ? "70F3CC" : "9AC3FF";
+                lit.Add((wire, path, color));
+                emphasis[wire.From] = emphasis[wire.To] = color;
+                continue;
+            }
             dc.DrawGeometry(null, new(Ink("101319"), 7), path);
-            dc.DrawGeometry(null, new(Ink(hot ? "FFE095" : focus ? "6DFFE0" : Signal(wire.From)), hot ? 4 : 2.6), path);
+            dc.DrawGeometry(null, new(Ink(ConnectorNumber(wire) is int number ? PairColor(number) : tracing ? "394656" : Signal(wire.From)), 2.6), path);
         }
+        foreach (var (wire, path, color) in lit) TraceWire(dc, wire, path, color);
         foreach (var card in cards)
         {
             var r = card.Box;
@@ -262,7 +305,9 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
             else
             {
                 Text(card.Name, x + 25, y + 2, "F8FAFF", 16, bold, w - 35);
-                Text(card.Type, x + 25, y + 22, card.Color, 13, regular, w - 35);
+                if (MonitorPin != null && BlockReadings.TryGetValue(card.Id, out var summary))
+                    Text(summary, x + 25, y + 22, "84F1D1", 13, bold, w - 35);
+                else Text(BlockNames.Display(card.Type), x + 25, y + 22, card.Color, 13, regular, w - 35);
             }
             foreach (var pin in card.Pins)
             {
@@ -280,13 +325,20 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
                     Text(reading.Display, left, pin.At.Y - 2, color, 13, bold, widthLive, pin.Source);
                     continue;
                 }
-                dc.DrawEllipse(Ink(hot || linked.Contains(pin.Path) ? Signal(pin.Path) : "19202B"),
+                string? mark = emphasis.GetValueOrDefault(pin.Path);
+                if (mark != null)
+                {
+                    double radius = Math.Clamp(6 / scale, 8, 15);
+                    dc.DrawEllipse(Ink(mark), new(Ink("101319"), 2), pin.At, radius, radius);
+                }
+                else dc.DrawEllipse(Ink(hot || linked.Contains(pin.Path) ? Signal(pin.Path) : "19202B"),
                     new(Ink(hot ? "FFFFFF" : Signal(pin.Path)), 2), pin.At, hot ? 8 : 6, hot ? 8 : 6);
                 double width = pin.LabelWidth;
                 Text(pin.Label, pin.Source ? r.Right - 16 - width : x + 16, pin.At.Y - 10,
-                    "E5EAF3", 15, regular, width, pin.Source);
+                    mark ?? "E5EAF3", 15, mark == null ? regular : bold, width, pin.Source);
             }
-            if (card.Pins.Length == 0) Text("Add pins  +", x + 16, y + 54, "9FACBC", 14, regular, w - 32);
+            if (card.Pins.Length == 0) Text(InspectNative == null ? "Add pins  +" : "No connections",
+                x + 16, y + 54, "9FACBC", 14, regular, w - 32);
             double line = r.Bottom - 22 * card.Args.Length - 12;
             if (card.Args.Length > 0) dc.DrawLine(new(Ink("3B424F"), 1), new(x, line), new(r.Right, line));
             foreach (string arg in card.Args)
@@ -295,43 +347,112 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
                 line += 22;
             }
         }
+        DrawConnectors(dc, activeWire);
+        DrawSelectionBox(dc);
         if (pending != null)
             dc.DrawGeometry(null, new(Ink("ABFFEB"), 3), pending.Source ? Curve(pending.At, cursor) : Curve(cursor, pending.At));
         dc.Pop();
         DrawMap(dc);
+        if (activeWire != null) RouteLabel(dc, activeWire);
+        DrawHelp(dc);
     }
 
     protected override void OnMouseWheel(MouseWheelEventArgs e) => Zoom(e.Delta > 0 ? 1.13 : 1 / 1.13, e.GetPosition(this));
 
     public void Cancel()
     {
+        EndConnectorMove(true);
+        if (movingGroup != null) MoveGroup(default);
         movingGroup = null;
+        beforeBox = null;
+        selectionBox = Rect.Empty;
         Selection.Clear();
         pending = null;
         panning = false;
         moving = null;
         ReleaseMouseCapture();
         Cursor = Cursors.Arrow;
-        Refresh(doc);
+        if (InspectNative == null) Refresh(doc);
+        else InvalidateVisual();
     }
 
     protected override void OnLostMouseCapture(MouseEventArgs e)
     {
         base.OnLostMouseCapture(e);
-        if (moving != null || panning || pending != null || movingGroup != null) Cancel();
+        if (beforeBox != null || draggingTag != null || moving != null || panning || pending != null || movingGroup != null) Cancel();
     }
 
     protected override void OnMouseDown(MouseButtonEventArgs e)
     {
+        TrackHelp(null);
         Focus();
         var p = e.GetPosition(this);
-        if (NavigateMap(p)) return;
+        if (IsMouseCaptured) return;
         anchor = World(p);
-        var pin = HitPin(anchor);
-        if (MonitorPin != null)
+        if (e.ChangedButton == MouseButton.Middle ||
+            e.ChangedButton == MouseButton.Left && Keyboard.Modifiers.HasFlag(ModifierKeys.Alt))
         {
-            if (pin != null && e.ChangedButton == MouseButton.Left) MonitorPin(pin.Path);
-            else
+            panning = CaptureMouse();
+            if (panning) Cursor = Cursors.Hand;
+            return;
+        }
+        if (NavigateMap(p)) return;
+        bool additive = (Keyboard.Modifiers & (ModifierKeys.Shift | ModifierKeys.Control)) != 0;
+        if (e.ChangedButton == MouseButton.Left && PickConnector(anchor, e.ClickCount == 2))
+        {
+            if (e.ClickCount == 1 && BeginConnectorMove(anchor))
+            {
+                if (!CaptureMouse()) EndConnectorMove(true);
+                else Cursor = Cursors.SizeAll;
+            }
+            return;
+        }
+        var pin = tags.Any(t => t.Box.Contains(anchor)) ? null : HitPin(anchor);
+        if (e.ChangedButton == MouseButton.Left && Frames.Count > 0 && pin == null &&
+            Frames.FirstOrDefault(p => FrameHeader(p.Value).Contains(anchor)).Key is { } section)
+        {
+            ZoomSection?.Invoke(section);
+            return;
+        }
+        if (MonitorPin != null && pin != null && e.ChangedButton == MouseButton.Left &&
+            InspectNative != null && !PageEditable)
+        {
+            MonitorPin(pin.Path);
+            return;
+        }
+        if (InspectNative != null)
+        {
+            var hit = cards.LastOrDefault(c => c.Box.Contains(anchor) || pin != null && c.Pins.Contains(pin));
+            if (PageEditable)
+            {
+                if (e.ChangedButton == MouseButton.Left && pin == null && e.ClickCount == 1 &&
+                    SelectBlocks(anchor, hit, additive)) return;
+                if (e.ChangedButton == MouseButton.Left && hit == null && WireAt(anchor) is { } connection)
+                {
+                    PickPageWire?.Invoke(connection);
+                    return;
+                }
+                if (e.ChangedButton == MouseButton.Right && pin is { Source: false })
+                { WirePage?.Invoke(null, pin.Path); return; }
+                if (e.ChangedButton == MouseButton.Right) { Library(p); return; }
+                if (e.ChangedButton == MouseButton.Left && pin != null)
+                {
+                    pending = pin;
+                    cursor = pin.At;
+                    CaptureMouse();
+                    return;
+                }
+                if (e.ChangedButton == MouseButton.Left && hit != null)
+                {
+                    if (e.ClickCount == 2) { OpenCall(hit.Id); return; }
+                    InspectNative(hit.Id);
+                    moving = cards.FirstOrDefault(c => c.Id == hit.Id);
+                    if (moving != null) CaptureMouse();
+                    return;
+                }
+            }
+            if (e.ChangedButton == MouseButton.Left) InspectNative(hit?.Id);
+            if (hit == null || e.ChangedButton != MouseButton.Left)
             {
                 panning = true;
                 Cursor = Cursors.Hand;
@@ -340,24 +461,9 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
             return;
         }
         var card = cards.LastOrDefault(c => c.Box.Contains(anchor));
-        if (card == null && e.ChangedButton == MouseButton.Left && SelectGroup(anchor)) return;
-        if (e.ChangedButton == MouseButton.Left && pin == null)
-        {
-            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && card != null && doc.Graph.Nodes.ContainsKey(card.Id))
-            {
-                if (!Selection.Add(card.Id)) Selection.Remove(card.Id);
-                Hint($"{Selection.Count} selected   ·   Studio → Extract function");
-                InvalidateVisual();
-                return;
-            }
-            if (card != null && Selection.Contains(card.Id) && Selection.Count > 1)
-            {
-                BeginGroupMove();
-                return;
-            }
-            Selection.Clear();
-            InvalidateVisual();
-        }
+        if (card == null && pin == null && e.ChangedButton == MouseButton.Left && SelectGroup(anchor)) return;
+        if (e.ChangedButton == MouseButton.Left && pin == null && e.ClickCount == 1 &&
+            SelectBlocks(anchor, card, additive)) return;
         if (e.ChangedButton == MouseButton.Right)
         {
             if (pin != null && !pin.Source) Commit(() => doc.Disconnect(pin.Path));
@@ -373,6 +479,7 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
                 CaptureMouse();
                 return;
             }
+            Selection.Clear();
             SelectedTarget = null;
             if (card != null)
             {
@@ -383,8 +490,7 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
                 CaptureMouse();
                 return;
             }
-            var wire = lines.LastOrDefault(w => w.Curve.StrokeContains(new(Brushes.Black, 12 / scale), anchor));
-            SelectedTarget = wire.Wire?.To;
+            SelectedTarget = WireAt(anchor)?.To;
             Select(null);
             if (SelectedTarget != null) return;
         }
@@ -403,6 +509,8 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
     {
         var p = e.GetPosition(this);
         cursor = World(p);
+        if (beforeBox != null) { UpdateBox(cursor); return; }
+        if (draggingTag != null) { DragConnector(cursor); return; }
         if (movingGroup != null)
         {
             MoveGroup(cursor - anchor);
@@ -429,11 +537,23 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
             InvalidateVisual();
             return;
         }
-        var over = HitPin(cursor);
-        if (hover != over?.Path || pending != null)
+        HoverAt(cursor);
+    }
+
+    internal void HoverAt(Point point)
+    {
+        var tag = tags.LastOrDefault(t => t.Box.Contains(point));
+        var over = tag != null ? null : HitPin(point);
+        TrackHelp(pending != null || tag != null ? null : over ??
+            cards.LastOrDefault(c => c.Box.Contains(point))?.Pins.FirstOrDefault(p =>
+                Math.Abs(point.Y - p.At.Y) <= 12 && Math.Abs(point.X - p.At.X) <= p.LabelWidth + 16));
+        var onWire = over == null && pending == null ? tag?.Wire ?? WireAt(point) : null;
+        if (hover != over?.Path || pending != null || hoveredWire != onWire)
         {
+            hoveredWire = onWire;
             hover = over?.Path;
-            Cursor = over != null ? Cursors.Cross : Cursors.Arrow;
+            Cursor = tag != null ? Cursors.SizeAll : over != null ? Cursors.Cross :
+                onWire != null ? Cursors.Hand : Cursors.Arrow;
             InvalidateVisual();
         }
     }
@@ -441,36 +561,59 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
     protected override void OnMouseUp(MouseButtonEventArgs e)
     {
         if (!IsMouseCaptured) return;
+        if (beforeBox != null)
+        {
+            if (e.ChangedButton != MouseButton.Left) return;
+            UpdateBox(World(e.GetPosition(this)));
+            FinishBox();
+            ReleaseMouseCapture();
+            Cursor = Cursors.Arrow;
+            return;
+        }
+        if (draggingTag != null)
+        {
+            if (e.ChangedButton != MouseButton.Left) return;
+            DragConnector(World(e.GetPosition(this)));
+            EndConnectorMove(false);
+            Cursor = Cursors.Hand;
+            return;
+        }
+        if (movingGroup != null)
+        {
+            if (e.ChangedButton != MouseButton.Left) return;
+            MoveGroup(World(e.GetPosition(this)) - anchor);
+            FinishGroupDrag();
+            return;
+        }
         var start = pending;
-        var group = movingGroup;
-        movingGroup = null;
         var drag = moving;
         moving = null;
         pending = null;
         panning = false;
         ReleaseMouseCapture();
         Cursor = Cursors.Arrow;
-        if (group != null)
-        {
-            var moved = cards.Where(c => group.TryGetValue(c.Id, out var old) && old.Box != c.Box).ToArray();
-            if (moved.Length > 0) Commit(() =>
-            {
-                foreach (var card in moved) doc.Move(card.Id, new(card.Box.X, card.Box.Y));
-            });
-            return;
-        }
         if (start != null)
         {
             var end = HitPin(World(e.GetPosition(this)));
-            if (end != null && end.Source != start.Source)
-                Commit(() => doc.Wire(start.Source ? start.Path : end.Path, start.Source ? end.Path : start.Path));
+            if (MonitorPin != null && end == start) MonitorPin(start.Path);
+            else if (end != null && end.Source != start.Source)
+            {
+                string from = start.Source ? start.Path : end.Path, to = start.Source ? end.Path : start.Path;
+                if (PageEditable) WirePage?.Invoke(from, to);
+                else Commit(() => doc.Wire(from, to));
+            }
             else Hint("Drag between an output and an input. Right-click an input to disconnect.");
         }
         if (drag != null)
         {
+            Rewire();
             if (cards.FirstOrDefault(c => c.Id == drag.Id) is not { } found) return;
             var box = found.Box;
-            if (box != drag.Box) Commit(() => doc.Move(drag.Id, new(box.X, box.Y)));
+            if (box != drag.Box)
+            {
+                if (PageEditable) MovePage?.Invoke(drag.Id, new(box.X, box.Y));
+                else Commit(() => doc.Move(drag.Id, new(box.X, box.Y)));
+            }
         }
         InvalidateVisual();
     }

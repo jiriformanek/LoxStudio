@@ -46,7 +46,7 @@ public static class BlueprintCode
         foreach (var (key, kind) in g.OutputGroups ?? []) Line("output", Quote(key), kind);
         foreach (var (key, spec) in g.Parameters)
             Line("param", Quote(key), spec.Type.ToString() + (spec.Default.ValueKind == JsonValueKind.Undefined ?
-                "" : " = " + spec.Default.GetRawText()));
+                spec.Inherit == true ? " inherit" : "" : " = " + spec.Default.GetRawText()));
         text.AppendLine();
         foreach (var (id, node) in g.Nodes)
         {
@@ -131,7 +131,10 @@ public static class BlueprintCode
                         var key = Next();
                         var type = Next();
                         if (type is not ("Duration" or "Boolean" or "Number")) throw new InvalidDataException("Invalid parameter type.");
-                        graph.Parameters.Add(key, new(Enum.Parse<SignalKind>(type), rest.Length > 0 ? Value(false) : default));
+                        bool inherit = rest.Trim() == "inherit";
+                        if (inherit) Next();
+                        graph.Parameters.Add(key, new(Enum.Parse<SignalKind>(type), rest.Length > 0 ? Value(false) : default)
+                            { Inherit = inherit ? true : null });
                         break;
                     case "block":
                     case "call":
@@ -173,11 +176,17 @@ public static class BlueprintCode
             catch (Exception ex) when (ex is JsonException or ArgumentException or FormatException or InvalidDataException or OverflowException)
             { throw new InvalidDataException($"Line {i + 1} — {ex.Message}", ex); }
         }
-        copy.Functions[function] = graph with { InputGroups = inputs.Count == 0 ? null : inputs,
+        copy.Functions[function] = graph with { Category = old.Category, InputGroups = inputs.Count == 0 ? null : inputs,
             OutputGroups = outputs.Count == 0 ? null : outputs,
             Layout = old.Layout?.Where(p => p.Key is "in" or "out" || graph.Nodes.ContainsKey(p.Key)).ToDictionary() };
         var result = SubgraphProgram.Parse(copy.ToJson());
         graph = result.Functions[function];
+        if (graph.PortTooltips is { } tips)
+        {
+            var ports = graph.Inputs.Keys.Select(k => "in." + k).Concat(graph.Outputs.Keys.Select(k => "out." + k));
+            foreach (var removed in tips.Keys.Except(ports).ToArray()) tips.Remove(removed);
+            if (tips.Count == 0) graph = graph with { PortTooltips = null };
+        }
         var expanded = new List<Wire>();
         var paths = Fields(result, function).ToDictionary(p => p.Value, p => p.Key);
         string Resolve(string pin) => paths.GetValueOrDefault(pin, pin);

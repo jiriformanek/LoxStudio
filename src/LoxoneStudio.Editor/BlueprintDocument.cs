@@ -118,6 +118,9 @@ internal sealed class BlueprintDocument
         foreach (var graph in Program.Functions.Values)
             foreach (var (key, node) in graph.Nodes.Where(p => p.Value.Call == Active).ToArray())
                 graph.Nodes[key] = node with { Call = name };
+        foreach (var design in Program.Pages?.Values.AsEnumerable() ?? [])
+            foreach (var (key, node) in design.Nodes.Where(n => n.Value.Call == Active).ToArray())
+                design.Nodes[key] = node with { Call = name };
         Program = Program with
         {
             Functions = Program.Functions.ToDictionary(p => p.Key == Active ? name : p.Key, p => p.Value),
@@ -131,7 +134,8 @@ internal sealed class BlueprintDocument
     public void RemoveFunction()
     {
         if (Program.Functions.Count == 1 || Program.Functions.Values.Any(g => g.Nodes.Values.Any(n => n.Call == Active))
-            || Program.Instances.Any(p => p.Function == Active))
+            || Program.Instances.Any(p => p.Function == Active) ||
+            Program.Pages?.Values.Any(d => d.Nodes.Values.Any(n => n.Call == Active)) == true)
             throw new InvalidDataException("Keep at least one function. Remove its calls and page instances first.");
         Program.Functions.Remove(Active);
         Active = Program.Functions.Keys.First();
@@ -147,6 +151,44 @@ internal sealed class BlueprintDocument
             PageCall.ValidatePages(pages);
         }
         Program = Program with { Instances = pages };
+    }
+
+    public void SetStudioPages(StudioPage[] pages) => Program = Program with { StudioPages = pages };
+
+    internal void ToggleConnector(Wire key, bool onPage, WireConnector? replacement = null)
+    {
+        var current = (onPage ? Program.PageConnectors : Graph.Connectors) ?? [];
+        var next = current.Where(c => c.From != key.From || c.To != key.To).ToList();
+        if (replacement != null)
+        {
+            if (next.Count == current.Length) return;
+            next = current.Select(c => c.From == key.From && c.To == key.To ? replacement : c).ToList();
+        }
+        else if (next.Count == current.Length)
+        {
+            var used = next.Select(c => c.Number).ToHashSet();
+            int number = 1;
+            while (used.Contains(number)) number++;
+            next.Add(new(key.From, key.To, number));
+        }
+        WireConnector[]? result = next.Count == 0 ? null : next.ToArray();
+        if (onPage) Program = Program with { PageConnectors = result };
+        else Program.Functions[Active] = Graph with { Connectors = result };
+    }
+
+    internal void ForgetPageConnectors(IEnumerable<Wire> removed)
+    {
+        if (Program.PageConnectors == null) return;
+        var keys = removed.ToHashSet();
+        var keep = Program.PageConnectors.Where(c => !keys.Contains(new(c.From, c.To))).ToArray();
+        Program = Program with { PageConnectors = keep.Length == 0 ? null : keep };
+    }
+
+    public PageDesign Design(string id)
+    {
+        if (Program.Pages == null) Program = Program with { Pages = [] };
+        if (!Program.Pages.TryGetValue(id, out var design)) Program.Pages.Add(id, design = new());
+        return design;
     }
 
     public void Replace(SubgraphProgram program)
@@ -175,11 +217,13 @@ internal sealed class BlueprintDocument
         if (from != to) throw new InvalidDataException($"Cannot connect {from} to {to}. Add a conversion block.");
         var wires = Graph.Wires.Where(w => w.To != target).ToList();
         wires.Add(new(source, target));
-        Program.Functions[Active] = Graph with { Wires = wires };
+        Program.Functions[Active] = Graph with { Wires = wires,
+            Connectors = Graph.Connectors?.Where(c => c.To != target || c.From == source).ToArray() };
     }
 
     public void Disconnect(string target) => Program.Functions[Active] = Graph with
-        { Wires = Graph.Wires.Where(w => w.To != target).ToArray() };
+        { Wires = Graph.Wires.Where(w => w.To != target).ToArray(),
+          Connectors = Graph.Connectors?.Where(c => c.To != target).ToArray() };
 
     public void SetNode(string old, string? name, Node? node)
     {
@@ -211,7 +255,10 @@ internal sealed class BlueprintDocument
         foreach (var wire in graph.Wires)
             if (map(wire.From) is string from && map(wire.To) is string to)
                 wires.Add(wire with { From = from, To = to });
-        Program.Functions[function] = graph with { Wires = wires };
+        var connectors = graph.Connectors?.Select(c => (From: map(c.From), To: map(c.To), Connector: c))
+            .Where(c => c.From != null && c.To != null)
+            .Select(c => c.Connector with { From = c.From!, To = c.To! }).ToArray();
+        Program.Functions[function] = graph with { Wires = wires, Connectors = connectors };
     }
 
     private static void ReKey<T>(Dictionary<string, T> map, string old, string? name)
@@ -220,7 +267,8 @@ internal sealed class BlueprintDocument
         if (name != null) map.Add(name, item);
     }
 
-    public void SetMember(Member kind, string? old, string? name, Parameter? parameter = null)
+    public void SetMember(Member kind, string? old, string? name, Parameter? parameter = null,
+        string? tooltip = null, ProjectIndex? index = null)
     {
         bool param = kind == Member.Parameter, input = kind == Member.Input;
         var ports = input ? Graph.Inputs : Graph.Outputs;
@@ -234,6 +282,18 @@ internal sealed class BlueprintDocument
                 throw new InvalidDataException("This name already exists.");
             if (param) Graph.Parameters[name] = parameter!;
             else ports[name] = parameter?.Type ?? (old != null ? ports[old] : SignalKind.Boolean);
+        }
+        string direction = input ? "in." : "out.";
+        if (!param && (Graph.PortTooltips != null || !string.IsNullOrWhiteSpace(tooltip)))
+        {
+            var tips = Graph.PortTooltips ?? [];
+            if (old != null) ReKey(tips, direction + old, name == null ? null : direction + name);
+            if (name != null && tooltip != null)
+            {
+                if (string.IsNullOrWhiteSpace(tooltip)) tips.Remove(direction + name);
+                else tips[direction + name] = tooltip.Trim();
+            }
+            Program.Functions[Active] = Graph with { PortTooltips = tips.Count == 0 ? null : tips };
         }
         if (old == null || name == old) return;
         if (param)
@@ -250,7 +310,6 @@ internal sealed class BlueprintDocument
         else ports.Remove(old);
 
         // Update both sides of the function boundary, including every page binding.
-        string direction = input ? "in." : "out.";
         void Update(string fn, string prefix) => Remap(fn, s => s != prefix + old ? s :
             name == null ? null : prefix + name);
         if (!param) Update(Active, direction);
@@ -258,6 +317,28 @@ internal sealed class BlueprintDocument
             foreach (var (key, node) in graph.Nodes.Where(p => p.Value.Call == Active))
                 if (param) ReKey(node.Args, old, name);
                 else Update(fn, key + "." + direction);
+        void UpdateFeeds(PageDesign design, string id)
+        {
+            var prefix = id + "." + direction;
+            if (input) ReKey(design.Feeds, prefix + old, name == null ? null : prefix + name);
+            else foreach (var (target, feed) in design.Feeds.ToArray())
+            {
+                if (!feed.Sources.Contains(prefix + old)) continue;
+                var sources = feed.Sources.Select(s => s != prefix + old ? s : name == null ? null : prefix + name)
+                    .OfType<string>().ToArray();
+                if (sources.Order().SequenceEqual(feed.Previous.Order())) design.Feeds.Remove(target);
+                else design.Feeds[target] = feed with { Sources = sources };
+            }
+        }
+        foreach (var (id, design) in Program.Pages ?? [])
+        {
+            foreach (var (key, node) in design.Nodes.Where(n => n.Value.Call == Active))
+                if (param) ReKey(node.Args, old, name);
+                else UpdateFeeds(design, key);
+            if (!param && index?.Pages.FirstOrDefault(p => p.Id == id) is { } source)
+                foreach (var call in Program.Instances.Where(p => p.Function == Active && p.Page == source.Title))
+                    UpdateFeeds(design, "call:" + (call.Anchor?.Id ?? "root"));
+        }
         foreach (var page in Program.Instances.Where(p => p.Function == Active))
             if (param) ReKey(page.Args, old, name);
             else ReKey(input ? page.Inputs : page.Outputs, old, name);

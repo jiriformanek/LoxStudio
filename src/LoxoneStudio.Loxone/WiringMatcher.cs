@@ -53,7 +53,7 @@ public static class WiringMatcher
             Args = new(call.Args)
         };
         foreach (var (key, p) in definition.Parameters)
-            if (p.Default.ValueKind == JsonValueKind.Undefined && !probe.Args.ContainsKey(key))
+            if (p.Required && !probe.Args.ContainsKey(key))
                 probe.Args.Add(key, p.Type == SignalKind.Boolean ?
                     JsonSerializer.SerializeToElement(false) : JsonSerializer.SerializeToElement(1));
         return SubgraphCompiler.TraceParameters(program, probe, settings?.Origins);

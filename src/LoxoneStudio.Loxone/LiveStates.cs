@@ -1,11 +1,12 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Net.NetworkInformation;
 using System.Text;
 using System.Text.Json;
 
 namespace LoxoneStudio.Loxone;
 
-internal sealed record LiveState(Guid Id, string Name)
+internal sealed record LiveState(Guid Id, string Name, Guid? Control = null, string? Key = null)
 {
     internal string Uuid => Id.ToString("D").Remove(23, 1);
 }
@@ -28,17 +29,32 @@ internal static class LiveStates
 
     internal static LiveState[] Catalog(byte[] data, string serial)
     {
-        using var doc = JsonDocument.Parse(data);
+        using var doc = ReadStructure(data);
         var root = doc.RootElement;
-        if (!root.TryGetProperty("msInfo", out var info) || !info.TryGetProperty("serialNr", out var number) ||
-            !serial.Equals(number.GetString(), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("This Miniserver does not match the loaded project's serial number.");
+        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("LL", out var reply))
+        {
+            int code = LiveConnection.ResponseCode(reply);
+            if (code != 200)
+                throw new InvalidDataException($"Signed in, but the Miniserver refused LoxAPP3.json (code {code}). Check the user's visualization access in Config.");
+            if (!reply.TryGetProperty("value", out root) || root.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Signed in, but the Miniserver returned a command acknowledgement instead of LoxAPP3.json.");
+        }
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("msInfo", out var info) ||
+            info.ValueKind != JsonValueKind.Object || !info.TryGetProperty("serialNr", out var number))
+            throw new InvalidDataException($"Live could not verify project {serial}. LoxAPP3.json is missing msInfo.serialNr.");
+        if (number.ValueKind != JsonValueKind.String || !PhysicalAddress.TryParse(number.GetString()!.Trim(), out var address) ||
+            address.GetAddressBytes().Length != 6 || address.ToString() == "000000000000")
+            throw new InvalidDataException($"Live could not verify project {serial}. LoxAPP3.json returned an invalid msInfo.serialNr.");
+        if (!serial.Equals(address.ToString(), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Live stopped. The Miniserver reports {address}, but the loaded project expects {serial}. Check the host and project.");
+        if (!root.TryGetProperty("controls", out var controls) || controls.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("The serial matches, but LoxAPP3.json has no controls list. Check visualization access in Config.");
         var rooms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (root.TryGetProperty("rooms", out var list))
             foreach (var room in list.EnumerateObject())
                 rooms[room.Name] = Name(room.Value, room.Name);
         var states = new Dictionary<Guid, LiveState>();
-        Visit(root.GetProperty("controls"), "");
+        Visit(controls, "");
         return states.Values.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
 
         static string Name(JsonElement item, string fallback) =>
@@ -53,6 +69,8 @@ internal static class LiveStates
                 if (prefix == "" && control.TryGetProperty("room", out var room) &&
                     rooms.TryGetValue(room.GetString() ?? "", out var title)) prefix = title + " / ";
                 string label = prefix + Name(control, property.Name);
+                Guid? owner = control.TryGetProperty("uuidAction", out var action) &&
+                    action.ValueKind == JsonValueKind.String && TryId(action.GetString(), out var uuid) ? uuid : null;
                 if (control.TryGetProperty("states", out var entries) && entries.ValueKind == JsonValueKind.Object)
                 {
                     foreach (var state in entries.EnumerateObject())
@@ -60,7 +78,7 @@ internal static class LiveStates
                         void Add(JsonElement item, string key)
                         {
                             if (item.ValueKind == JsonValueKind.String && TryId(item.GetString(), out var id))
-                                states.TryAdd(id, new(id, $"{label} · {key}"));
+                                states.TryAdd(id, new(id, $"{label} · {key}", owner, key));
                         }
                         if (state.Value.ValueKind == JsonValueKind.Array)
                         {
@@ -73,6 +91,16 @@ internal static class LiveStates
                 if (control.TryGetProperty("subControls", out var children) && children.ValueKind == JsonValueKind.Object)
                     Visit(children, label + " / ");
             }
+        }
+    }
+
+    private static JsonDocument ReadStructure(byte[] data)
+    {
+        int offset = data.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
+        try { return JsonDocument.Parse(data.AsMemory(offset)); }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException("Signed in, but the Miniserver did not return valid JSON for LoxAPP3.json.", ex);
         }
     }
 

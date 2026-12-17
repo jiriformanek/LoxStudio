@@ -6,11 +6,18 @@ namespace LoxoneStudio.Loxone;
 
 public static class SubgraphCompiler
 {
-    public static NativeBuild Compile(NativeProject source, SubgraphProgram program)
+    public static NativeBuild Compile(NativeProject source, SubgraphProgram program) =>
+        program.Pages is { Count: > 0 } ? PageCompiler.Build(source, program, false).Build : CompileCalls(source, program);
+
+    internal static NativeBuild CompileCalls(NativeProject source, SubgraphProgram program,
+        Dictionary<PageCall, Dictionary<string, string>>? trace = null, bool draft = false)
     {
         if (source.Index.FormatVersion != "285" || source.Index.Problems.Count != 0)
             throw new InvalidDataException("A valid native project in format 285 is required.");
-        var graphs = Preview(program);
+        if (trace != null && program.Instances.Count == 0) return new(source, []);
+        var graphs = Preview(program, false, draft);
+        if (trace != null)
+            foreach (var graph in graphs) trace.Add(graph.Instance, []);
         var pages = source.Index.Pages.ToLookup(p => p.Title);
         var edits = new Dictionary<string, Action<XElement>>();
         var hardware = new HardwareEdits(source);
@@ -28,6 +35,7 @@ public static class SubgraphCompiler
                 {
                     foreach (var (name, kind) in fields.Where(f => f.Value == SignalKind.Number))
                     {
+                        if (draft && !bindings.ContainsKey(name)) continue;
                         var binding = bindings[name];
                         var device = binding.DeviceId ?? source.Hardware.Slot(id, input, binding)?.ReferenceId;
                         if (device != null && !source.Hardware.Channel(device, input, binding.Type).Analog)
@@ -39,8 +47,15 @@ public static class SubgraphCompiler
             }
             // Rewrite each page once. Distinct calls must own disjoint native objects.
             var claimed = new HashSet<XElement>();
-            var actions = group.Select(graph => hardware.Prepare(id, WiredRoutes.Resolve(source, id, graph),
-                claimed: claimed)).ToArray();
+            // Keep the full interface in the projection. Only emit bound hardware in a draft.
+            PageGraph Bound(PageGraph graph) => !draft ? graph : graph with
+            {
+                Wires = graph.Wires.Where(w =>
+                    (!w.From.StartsWith("root.in.", StringComparison.Ordinal) || graph.Instance.Inputs.ContainsKey(w.From[8..])) &&
+                    (!w.To.StartsWith("root.out.", StringComparison.Ordinal) || graph.Instance.Outputs.ContainsKey(w.To[9..]))).ToArray()
+            };
+            var actions = group.Select(graph => hardware.Prepare(id, WiredRoutes.Resolve(source, id, Bound(graph)),
+                claimed: claimed, observeBlock: trace == null ? null : trace[graph.Instance].Add)).ToArray();
             edits.Add(id, page => { foreach (var apply in actions) apply(page); });
         }
         return new(source.RewritePages(edits, hardware.Connectors), graphs);
@@ -48,12 +63,12 @@ public static class SubgraphCompiler
 
     public static IReadOnlyList<PageGraph> Preview(SubgraphProgram program) => Preview(program, false);
 
-    internal static IReadOnlyList<PageGraph> Preview(SubgraphProgram program, bool simulation)
+    internal static IReadOnlyList<PageGraph> Preview(SubgraphProgram program, bool simulation, bool draft = false)
     {
         if (program.Instances.Count == 0) throw new InvalidDataException("Specify at least one page instance.");
         PageCall.ValidatePages(program.Instances);
         var pages = new List<PageGraph>();
-        var builder = new Builder(program, simulation: simulation);
+        var builder = new Builder(program, simulation: simulation, draft: draft);
         foreach (var call in program.Instances)
         {
             try
@@ -87,7 +102,7 @@ public static class SubgraphCompiler
     }
 
     private sealed class Builder(SubgraphProgram program,
-        Dictionary<(string Path, string Setting), string>? origins = null, bool simulation = false)
+        Dictionary<(string Path, string Setting), string>? origins = null, bool simulation = false, bool draft = false)
     {
         // Bound specialization before expanding the resulting Core functions.
         private int remaining = 100_000;
@@ -102,8 +117,8 @@ public static class SubgraphCompiler
             var root = Instantiate("root", call.Function, call.Args, "root");
             if (!simulation)
             {
-                CheckBindings(call.Inputs, root.Inputs, true);
-                CheckBindings(call.Outputs, root.Outputs, false);
+                CheckBindings(call.Inputs, root.Inputs, true, draft);
+                CheckBindings(call.Outputs, root.Outputs, false, draft);
             }
             var flat = Expansion.Expand(new(root, []));
             var blocks = flat.Blocks.Select(b => nodes[b.Path]).ToArray();
@@ -112,7 +127,7 @@ public static class SubgraphCompiler
             {
                 if (!drivers.ContainsKey(pin)) throw new InvalidDataException($"Missing driver for {pin}.");
             }
-            foreach (var field in root.Outputs) RequireDriver($"root.out.{field.Name}");
+            if (!draft) foreach (var field in root.Outputs) RequireDriver($"root.out.{field.Name}");
             foreach (var block in blocks)
                 foreach (var pin in Primitive.Get(block.NativeType).RequiredInputs)
                     RequireDriver($"{block.Path}.in.{pin}");
@@ -161,7 +176,10 @@ public static class SubgraphCompiler
                     if (expression.ValueKind == JsonValueKind.String && expression.GetString() is ['$', .. var param])
                     {
                         if (!values.TryGetValue(param, out var value))
+                        {
+                            if (graph.Parameters.GetValueOrDefault(param)?.Inherit == true) continue;
                             throw new InvalidDataException($"Unknown parameter ${param} at {child}.{arg}.");
+                        }
                         passed.Add(arg, value);
                         if (origins != null)
                         {
@@ -201,6 +219,8 @@ public static class SubgraphCompiler
                 if (passed.ContainsKey("Remanence") && spec.Keys.Contains("Remanence"))
                     settings = new(settings) { ["Remanence"] = new(SignalKind.Boolean) };
                 var bound = Bind(child, settings, passed);
+                if (node.Native == "AutoJalousie")
+                    foreach (var (keyName, value) in bound) ShadingSettings.Validate(keyName, value.GetDecimal());
                 if (node.Native == "AnalogScaler" && bound["Src1"].GetDecimal() == bound["Src2"].GetDecimal())
                     throw new InvalidDataException($"Scaler input points must differ at {child}.");
                 nodes.Add(child, new(child, node.Native!, node.Label, node.Adopt, bound)
@@ -240,6 +260,7 @@ public static class SubgraphCompiler
             }
             if (parameter.Default.ValueKind != JsonValueKind.Undefined) Check(parameter.Default);
             var value = args.GetValueOrDefault(key, parameter.Default);
+            if (value.ValueKind == JsonValueKind.Undefined && parameter.Inherit == true) continue;
             if (value.ValueKind == JsonValueKind.Undefined)
                 throw new InvalidDataException($"Missing argument {path}.{key}.");
             Check(value);
@@ -248,8 +269,9 @@ public static class SubgraphCompiler
         return result;
     }
 
-    private static void CheckBindings(Dictionary<string, Binding> bindings, IReadOnlyList<Field> fields, bool input)
+    private static void CheckBindings(Dictionary<string, Binding> bindings, IReadOnlyList<Field> fields, bool input, bool draft)
     {
+        if (draft) fields = fields.Where(f => bindings.ContainsKey(f.Name)).ToArray();
         var names = fields.Select(f => f.Name).ToHashSet();
         if (!names.SetEquals(bindings.Keys))
             throw new InvalidDataException($"Expected {(input ? "input" : "output")} bindings for [{string.Join(", ", names)}].");
@@ -267,7 +289,7 @@ public static class SubgraphCompiler
     }
 
     // Only a stateful native block can break a feedback loop.
-    private static void CheckGateCycles(IReadOnlyList<NativeNode> blocks, IReadOnlyList<Wire> wires)
+    internal static void CheckGateCycles(IReadOnlyList<NativeNode> blocks, IReadOnlyList<Wire> wires)
     {
         var degree = blocks.Where(b => Primitive.Arithmetic(b.NativeType) ||
             b.NativeType is "And" or "Or" or "Not" or "AnalogScaler").ToDictionary(b => b.Path, _ => 0);

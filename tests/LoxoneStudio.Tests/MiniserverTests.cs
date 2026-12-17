@@ -109,6 +109,7 @@ public class MiniserverTests
     [InlineData("failedReadback")]
     [InlineData("custom")]
     [InlineData("newer")]
+    [InlineData("newerStandalone")]
     [InlineData("existingBackup")]
     public async Task RefusesUnsafeWrites(string scenario)
     {
@@ -130,6 +131,7 @@ public class MiniserverTests
         if (scenario == "pending") store.Files.Add(Pending, [42]);
         if (scenario == "custom") store.Files.Add("/sys/custom/edit.LoxCC", []);
         if (scenario == "newer") store.Files.Add("/prog/sps_004_20261201000000.zip", []);
+        if (scenario == "newerStandalone") store.Files.Add("/prog/sps_004_20261201000000.LoxCC", []);
         try
         {
             if (scenario == "existingBackup")
@@ -154,6 +156,78 @@ public class MiniserverTests
     {
         await Assert.ThrowsAsync<InvalidDataException>(() => MiniserverFtp.Resolve("ftp://user@host", 21, "a", "b", default));
         await Assert.ThrowsAsync<InvalidDataException>(() => MiniserverFtp.Resolve("localhost", 21, "a", "b\r\n", default));
+    }
+
+    [Fact]
+    public async Task LoadsNewestStandaloneProgramWithoutReusingAnOlderZipForUpload()
+    {
+        var store = new Store();
+        const string name = "sps_0288_20261215223723.LoxCC";
+        store.Files["/prog/" + name] = ProgramArchive.Encode(Xml);
+        store.Files["/prog/Emergency.LoxCC"] = [];
+        var snapshot = await MiniserverProgram.Download(store, default);
+        Assert.Equal(name, snapshot.Name);
+        Assert.True(snapshot.Matches(NativeProject.Parse(Xml)));
+        Assert.False(snapshot.HasArchive);
+        Assert.Throws<InvalidDataException>(() => snapshot.Prepare(snapshot.Project, SubgraphTests.Example()));
+
+        store.Files["/prog/" + name][12] ^= 1;
+        await Assert.ThrowsAsync<InvalidDataException>(() => MiniserverProgram.Download(store, default));
+        store.Files["/prog/sps_289_20261215223723.zip"] = Archive(Xml);
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => MiniserverProgram.Download(store, default));
+        Assert.Contains("Multiple programs", error.Message);
+    }
+
+    [Fact]
+    public async Task DistinguishesEmptyAndUnsupportedListingsWithoutShowingPrivateNames()
+    {
+        var store = new Store();
+        store.Files.Clear();
+        var empty = await Assert.ThrowsAsync<InvalidDataException>(() => MiniserverProgram.Download(store, default));
+        Assert.Contains("empty /prog", empty.Message);
+        store.Files["/prog/private.zip"] = [];
+        store.Files["/prog/sps_123_20261215.zip"] = [];
+        store.Files[Pending] = [];
+        var unknown = await Assert.ThrowsAsync<InvalidDataException>(() => MiniserverProgram.Download(store, default));
+        Assert.Contains("3 entries", unknown.Message);
+        Assert.Contains("sps_123_20261215.zip", unknown.Message);
+        Assert.DoesNotContain("private", unknown.Message);
+    }
+
+    [Theory]
+    [InlineData("empty")]
+    [InlineData("details")]
+    [InlineData("unsupported")]
+    [InlineData("pending")]
+    [InlineData("denied")]
+    public async Task ReadsDetailedFtpListingsAndProtectsPendingPrograms(string mode)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var files = new Store().Files;
+        var server = Serve(listener, files, timeout.Token, mode);
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        await using (var client = await MiniserverFtp.Open(IPAddress.Loopback, port, "test", "dummy", timeout.Token))
+        {
+            var snapshot = await MiniserverProgram.Download(client, timeout.Token);
+            Assert.Equal(Latest, snapshot.Name);
+            Assert.True(snapshot.HasArchive);
+            if (mode is "pending" or "denied")
+            {
+                var upload = snapshot.Prepare(snapshot.Project, SubgraphTests.Example());
+                var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.zip");
+                if (mode == "denied")
+                    await Assert.ThrowsAsync<FluentFTP.Exceptions.FtpCommandException>(() => upload.Stage(client, path, timeout.Token));
+                else
+                {
+                    var error = await Assert.ThrowsAsync<InvalidDataException>(() => upload.Stage(client, path, timeout.Token));
+                    Assert.Contains("pending program", error.Message);
+                }
+                Assert.False(File.Exists(path));
+            }
+        }
+        await server;
     }
 
     [Fact]
@@ -193,7 +267,8 @@ public class MiniserverTests
         finally { File.Delete(path); }
     }
 
-    private static async Task Serve(TcpListener server, Dictionary<string, byte[]> files, CancellationToken token)
+    private static async Task Serve(TcpListener server, Dictionary<string, byte[]> files, CancellationToken token,
+        string mode = "names")
     {
         using var client = await server.AcceptTcpClientAsync(token);
         using var control = client.GetStream();
@@ -221,14 +296,33 @@ public class MiniserverTests
                 "QUIT" => "221 Bye",
                 _ => "502 Unsupported"
             };
-            if (parts[0] is "NLST" or "RETR" or "STOR")
+            if (parts[0] == "NLST" && arg == "/sys/custom" && mode == "denied")
+            {
+                using var refused = await passive.AcceptTcpClientAsync(token);
+                response = "550 Permission denied";
+            }
+            else if (parts[0] == "NLST" && arg == "/prog" && mode == "unsupported")
+            {
+                using var refused = await passive.AcceptTcpClientAsync(token);
+                response = "502 Unsupported";
+            }
+            else if (parts[0] is "NLST" or "LIST" or "RETR" or "STOR")
             {
                 await writer.WriteLineAsync("150 Opening data connection");
                 using var data = await passive.AcceptTcpClientAsync(token);
                 using var stream = data.GetStream();
-                if (parts[0] == "NLST")
+                if (parts[0] is "NLST" or "LIST")
                 {
-                    var names = files.Keys.Where(p => p.StartsWith(arg + "/")).Select(p => p + "\r\n");
+                    var paths = files.Keys.Where(p => p.StartsWith(arg + "/"));
+                    IEnumerable<string> names = paths.Select(p => p + "\r\n");
+                    if (arg == "/sys" && mode == "denied") names = ["drwxr-xr-x 1 0 0 0 Nov 02 09:30 custom\r\n"];
+                    if (arg == "/prog")
+                    {
+                        if (parts[0] == "LIST" || mode == "details")
+                            names = paths.Select(p => $"-rw-r--r-- 1 0 0 2048 Nov 02 09:30 {Path.GetFileName(p)}\r\n");
+                        else if (mode == "empty") names = [];
+                        else if (mode == "pending") names = ["\\prog\\SPS_NEW.ZIP\r\n"];
+                    }
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(string.Concat(names)), token);
                 }
                 else if (parts[0] == "RETR") await stream.WriteAsync(files[arg], token);

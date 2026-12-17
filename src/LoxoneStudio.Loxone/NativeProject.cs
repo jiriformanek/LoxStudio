@@ -49,6 +49,26 @@ public sealed partial class NativeProject
         file.Write(bytes);
     }
 
+    // The editor has already asked for overwrite confirmation. Keep backups and
+    // command-line exports on the exclusive-create path above.
+    internal void ExportCompiled(string path, string sourcePath)
+    {
+        string target = Path.GetFullPath(path);
+        if (!Path.GetExtension(target).Equals(".Loxone", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Choose a .Loxone file for the compiled project.");
+        if (target.Equals(Path.GetFullPath(sourcePath), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("This is the source project. Choose a separate .Loxone output so the Blueprint can be rebuilt.");
+
+        // Finish the write on the destination volume before replacing a previous export.
+        string temp = Path.Combine(Path.GetDirectoryName(target)!, Path.GetRandomFileName());
+        try
+        {
+            ExportNew(temp);
+            File.Move(temp, target, overwrite: true);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
     public NativeProject RenamePages(IReadOnlyDictionary<string, string> titles)
     {
         if (Index.Problems.Count != 0)

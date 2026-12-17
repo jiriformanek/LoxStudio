@@ -18,7 +18,8 @@ public partial class MainWindow : Window
     private readonly Button projectButton;
     private NativeProject? original;
     private string? originalPath;
-    private string serverHost = "", serverUser = "", serverPort = "21";
+    private string? lastExport;
+    private bool monitoring;
     private const string ProjectFilter = "Loxone project (*.Loxone)|*.Loxone";
     private string? selected;
     private Member? member;
@@ -26,12 +27,19 @@ public partial class MainWindow : Window
     private bool pending;
     private Action? apply;
     private const string Mint = "69E6C6", Gray = "9BAAC0", Red = "FF929C";
-    private const string Help = "Drag pins to wire   ·   Drag background to pan   ·   Scroll to zoom   ·   Right-click to add";
+    private const string Help = "Shift-click or drag to select   ·   Middle-drag to pan   ·   Scroll to zoom   ·   Right-click to add";
     private const string JsonFilter = "Blueprint programs (*.json)|*.json";
 
     public MainWindow()
     {
         InitializeComponent();
+        InitializeDocks();
+        InitExplorer();
+        foreach (var canvas in new[] { Surface, NativeSurface })
+            canvas.MoveConnector = (wire, setting) => Safe(() => UpdateConnector(canvas, wire, setting));
+        CreateFunction.Click += (_, _) => Safe(() => { Edit(doc.NewFunction, true); Surface.Fit(); });
+        FunctionProperties.Click += (_, _) => Safe(() => Pick(null));
+        FunctionLayout.Click += (_, _) => Safe(ArrangeGraph);
         Button Tool(string name, string icon, Action click, string tip) =>
             Btn(Tools, name, click, icon: icon, tip: tip);
         Tool("New", "\uE710", New, "New program  Ctrl+N");
@@ -44,12 +52,28 @@ public partial class MainWindow : Window
         projectButton = Btn(Actions, "Load project", () => LoadProject(), Mint, "25333D", "\uE968",
             "Load a Loxone Config project for hardware bindings");
         projectButton.Margin = new(0, 0, 10, 0);
-        Btn(Actions, "Validate", Validate, icon: "\uE73E", tip: "Validate page instances  F5").Margin = new(0, 0, 12, 0);
         Btn(Actions, "Compile", Compile, "112D28", Mint, "\uE768", "Export a new Loxone project");
-        Btn(Actions, "Miniserver", Connect, Mint, "25333D", "\uE898",
-            "Download the current project or upload a compiled program").Margin = new(10, 0, 0, 0);
-        Btn(Actions, "Live", MonitorLive, Mint, "25333D", "\uE9D9",
-            "Monitor published Miniserver signals without sending control commands").Margin = new(8, 0, 0, 0);
+        ConnectionBar.Settings.Click += (_, _) => Safe(() =>
+        {
+            if (monitoring) ConnectionBar.ShowConnection();
+            else OpenConnection(ServerAction.Settings);
+        });
+        ConnectionBar.Download.Click += (_, _) => Safe(() => OpenConnection(ServerAction.Download));
+        ConnectionBar.Upload.Click += (_, _) => Safe(() => OpenConnection(ServerAction.Upload));
+        ConnectionBar.Validate.Click += (_, _) => Safe(Validate);
+        ConnectionBar.Live.Click += (_, _) => Safe(MonitorLive);
+        Server.Notification = ConnectionBar.Notify;
+        Server.Dismissed = () => Safe(CloseConnection);
+        Server.Started = BeginLive;
+        Server.Update = Monitor.Enqueue;
+        Server.Ended = EndLive;
+        CancelLive.Click += (_, _) => Server.StopLive();
+        Server.Connecting = connecting =>
+        {
+            LiveProgress.Visibility = connecting ? Visibility.Visible : Visibility.Collapsed;
+            ConnectionForm.Visibility = connecting ? Visibility.Collapsed : Visibility.Visible;
+            ConnectionLayer.Background = Ink(connecting ? "30080B10" : "AA080B10");
+        };
         Btn(ViewTools, "−", () => Surface.Zoom(.84)).FontSize = 16;
         var zoom = Label("", "CCD6E3");
         zoom.Width = 55;
@@ -88,7 +112,7 @@ public partial class MainWindow : Window
         });
         PreviewMouseDown += (_, e) =>
         {
-            if (!Library.IsMouseOver && !AddNode.IsMouseOver) HideLibrary();
+            if (!Library.IsMouseOver && !AddNode.IsMouseOver && !NodeSource.IsDropDownOpen) HideLibrary();
         };
         NodeSearch.TextChanged += (_, _) => FilterLibrary();
         NodeSearch.KeyDown += (_, e) =>
@@ -99,13 +123,23 @@ public partial class MainWindow : Window
             e.Handled = true;
         };
         PreviewKeyDown += Shortcuts;
-        Closing += (_, e) => { e.Cancel = true; Safe(() => e.Cancel = !MayLeave()); };
+        Closing += (_, e) => { e.Cancel = true; if (!Server.BusyWriting) Safe(() => e.Cancel = !MayLeave()); };
+        Closed += (_, _) => { Server.Shutdown(); Monitor.ClearSession(); };
         Loaded += (_, _) =>
         {
             var args = Environment.GetCommandLineArgs().Skip(1).ToArray();
+            var home = args.FirstOrDefault(a => a.EndsWith(".loxstudio", StringComparison.OrdinalIgnoreCase)) ??
+                (args.Length == 0 ? Path.Combine(AppContext.BaseDirectory, "Home.loxstudio") : null);
+            if (home != null && File.Exists(home))
+            {
+                Render();
+                Safe(() => OpenHome(home));
+                return;
+            }
             bool Native(string s) => s.EndsWith(".Loxone", StringComparison.OrdinalIgnoreCase);
             var path = args.FirstOrDefault(s => !Native(s));
-            Safe(() => LoadFile(path ?? Path.Combine(AppContext.BaseDirectory, "lighting.json"), path == null));
+            if (path != null) Safe(() => LoadFile(path));
+            else if (args.Length == 0) Safe(() => LoadProgram(LoadTemplate("lighting.json"), null));
             if (Browser.Children.Count == 0) Render(true);
             if (args.FirstOrDefault(Native) is string source) Safe(() => LoadProject(source));
         };
@@ -144,6 +178,8 @@ public partial class MainWindow : Window
 
     private void Say(string text, string color = Gray)
     {
+        if (monitoring && text == Help)
+            text = "Live  ·  Click a pin to inspect, drag to wire  ·  Edits stay local  ·  STOP ends Live";
         Status.Text = text;
         Status.ToolTip = text;
         Status.Foreground = Ink(color);
@@ -158,15 +194,31 @@ public partial class MainWindow : Window
         redo.IsEnabled = doc.CanRedo && !pending;
     }
 
-    private void LoadFile(string path, bool template = false)
+    internal static SubgraphProgram LoadTemplate(string name)
     {
-        doc = new(SubgraphProgram.Load(path));
-        file = template ? null : Path.GetFullPath(path);
+        using var resource = typeof(MainWindow).Assembly.GetManifestResourceStream("Templates." + name)
+            ?? throw new InvalidDataException($"Missing bundled template {name}.");
+        using var data = new MemoryStream();
+        resource.CopyTo(data);
+        return SubgraphProgram.Parse(data.ToArray());
+    }
+
+    internal void LoadFile(string path, bool template = false) =>
+        LoadProgram(SubgraphProgram.Load(path), template ? null : Path.GetFullPath(path));
+
+    private void LoadProgram(SubgraphProgram program, string? path)
+    {
+        doc = new(program);
+        file = path;
+        browsing = path != null && doc.Program.Instances.Count != 0;
         Reset();
+        if (browsing) ShowCall(0);
     }
 
     private void Reset()
     {
+        LeaveMap();
+        focusedCall = -1;
         selected = null; member = null; page = -1;
         pending = false;
         Surface.SelectedTarget = null;
@@ -186,6 +238,7 @@ public partial class MainWindow : Window
     {
         if (!MayLeave()) return;
         doc = BlueprintDocument.Blank();
+        browsing = false;
         file = null;
         Reset();
     }
@@ -193,8 +246,14 @@ public partial class MainWindow : Window
     private void Open()
     {
         if (!MayLeave()) return;
-        var dlg = new OpenFileDialog { Filter = JsonFilter };
-        if (dlg.ShowDialog(this) == true) LoadFile(dlg.FileName);
+        var dlg = new OpenFileDialog { Filter = "Studio files (*.loxstudio, *.json, *.Loxone)|*.loxstudio;*.json;*.Loxone|" + JsonFilter };
+        if (dlg.ShowDialog(this) != true) return;
+        switch (Path.GetExtension(dlg.FileName).ToLowerInvariant())
+        {
+            case ".loxstudio": OpenHome(dlg.FileName); break;
+            case ".loxone": LoadProject(dlg.FileName); break;
+            default: LoadFile(dlg.FileName); break;
+        }
     }
 
     private bool Save(bool saveAs = false)
@@ -208,7 +267,8 @@ public partial class MainWindow : Window
             if (dlg.ShowDialog(this) != true) return false;
             target = dlg.FileName;
         }
-        if (target.EndsWith(".Loxone", StringComparison.OrdinalIgnoreCase))
+        if (target.EndsWith(".Loxone", StringComparison.OrdinalIgnoreCase) ||
+            target.EndsWith(".loxstudio", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Save the blueprint as JSON. Use Compile to create a new Config project.");
         doc.Save(target);
         file = target;
@@ -233,17 +293,21 @@ public partial class MainWindow : Window
         return true;
     }
 
-    private void SetSource(NativeProject source, string path)
+    internal void SetSource(NativeProject source, string path, bool openPage = true)
     {
+        LeaveMap();
+        browsing = true;
         var channels = source.Hardware.Channels;
         original = source;
         originalPath = Path.GetFullPath(path);
+        lastExport = null;
         projectButton.Content = "✓  " + Path.GetFileNameWithoutExtension(path);
         projectButton.MaxWidth = 165;
         projectButton.ToolTip = originalPath + "\nClick to reload or switch projects";
         if (page < 0 && doc.Program.Instances.Any(p => p.Function == doc.Active))
             Pick(null, instance: doc.Program.Instances.ToList().FindIndex(p => p.Function == doc.Active));
         else Render();
+        if (entries.Length > 0 && openPage) OpenWorkspace(entries.FirstOrDefault(e => e.Id != null && e.Calls.Contains(page)) ?? entries[0]);
         Say($"Loaded {source.Index.Pages.Count} pages   ·   {channels.Count(c => c.Input)} inputs   ·   {channels.Count(c => !c.Input)} outputs   ·   Select a port to bind hardware.", Mint);
     }
 
@@ -254,41 +318,96 @@ public partial class MainWindow : Window
         return original;
     }
 
-    private NativeBuild BuildProject() => SubgraphCompiler.Compile(CheckedSource(), doc.Program);
-
-    private string livePort = "443";
-    private string? liveHost, liveUser;
+    internal NativeBuild BuildProject() => SubgraphCompiler.Compile(CheckedSource(), doc.Program);
 
     private void MonitorLive()
     {
+        if (monitoring) { Server.StopLive(); return; }
         Flush();
         if (original == null && !LoadProject()) return;
-        var source = CheckedSource();
-        var dialog = new LiveWindow(this, source, doc.Program, page, liveHost ?? serverHost, livePort, liveUser ?? serverUser);
-        dialog.ShowDialog();
-        livePort = dialog.Port.Text;
-        liveHost = dialog.Host.Text;
-        liveUser = dialog.User.Text;
+        OpenConnection(ServerAction.Live);
     }
 
-    private void Connect()
+    private void OpenConnection(ServerAction action)
     {
         Flush();
-        var dialog = new MiniserverDialog(this, original, CheckedSource, doc.Program);
-        dialog.Host.Text = serverHost;
-        dialog.User.Text = serverUser;
-        dialog.Port.Text = serverPort;
-        dialog.ShowDialog();
-        serverHost = dialog.Host.Text;
-        serverUser = dialog.User.Text;
-        serverPort = dialog.Port.Text;
-        if (dialog.DownloadPath != null) LoadProject(dialog.DownloadPath);
-        if (dialog.UploadStatus != null) Say(dialog.UploadStatus, Mint);
+        if (action == ServerAction.Upload && original == null && !LoadProject()) return;
+        HideLibrary();
+        Toolbar.IsEnabled = Workspace.IsEnabled = false;
+        ConnectionLayer.Visibility = Visibility.Visible;
+        Server.Open(original, CheckedSource, doc.Program, action);
+        if (Server.Host.IsVisible) Server.Host.Focus();
+    }
+
+    private void CloseConnection()
+    {
+        ConnectionLayer.Visibility = Visibility.Collapsed;
+        Toolbar.IsEnabled = Workspace.IsEnabled = true;
+        Server.ShowStatus(ConnectionBar, false);
+        if (Server.DownloadPath != null) LoadProject(Server.DownloadPath);
+        if (Server.UploadStatus != null) Say(Server.UploadStatus, Mint);
+    }
+
+    private void SetLiveMode(bool enabled)
+    {
+        monitoring = enabled;
+        Monitor.Visibility = LivePane.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        RefreshDocks();
+        Server.ShowStatus(ConnectionBar, enabled);
+    }
+
+    internal void BeginLive(LiveState[] states)
+    {
+        SetLiveMode(true);
+        ConnectionBar.Notify("Live connected. Readings are shown on the current page.", false);
+        Monitor.ShowCatalog(states);
+        // Keep the user's current editor, selection and viewport.
+        RefreshExplorer();
+        Say(Help);
+    }
+
+    private void RefreshLive()
+    {
+        Monitor.UseRevision(doc, original, doc.Revision);
+        if (nativePage != null && NativeSurface.DisplayedScene is { } scene)
+            Monitor.ShowPage(NativeSurface, $"page/{nativePage.Id}/{NativeSurface.PageEditable}/{roomKey}",
+                published => LivePanel.OnPage(scene, published));
+        else
+            Monitor.ShowPage(Surface, $"instance/{focusedCall}/{doc.Active}", published =>
+            {
+                if (focusedCall >= 0 && original != null)
+                {
+                    try
+                    {
+                        var expanded = SubgraphCompiler.Preview(doc.Program)[focusedCall];
+                        return new LiveBindings(original, doc.Program, expanded, published);
+                    }
+                    catch (InvalidDataException) { /* Unfinished edits can temporarily prevent compilation. */ }
+                }
+                return new LiveBindings(doc.Graph.Wires.Select(w => (w.From, w.To)), []);
+            });
+    }
+
+    internal void EndLive(string message)
+    {
+        Monitor.ClearSession();
+        SetLiveMode(false);
+        ConnectionBar.Notify(message, message != "Live stopped.");
+        RefreshExplorer();
+        Say(message, message == "Live stopped." ? Gray : Red);
     }
 
     private void Validate()
     {
         Flush();
+        if (original != null && doc.Program.Pages is { Count: > 0 } designs)
+        {
+            var result = BuildProject();
+            Say($"Validated {designs.Count} edited pages   ·   {result.Project.Index.Pages.Count} pages total   ·   " +
+                $"{original.CompareTo(result.Project).Count} native changes" +
+                (result.OmittedBlocks == 0 ? "" : $"   ·   {result.OmittedBlocks} disconnected blocks omitted"), Mint);
+            return;
+        }
         var pages = original == null ? SubgraphCompiler.Preview(doc.Program) : BuildProject().Pages;
         string status = original == null ? "Graph valid · Hardware unchecked" : "Graph and bindings valid";
         Say($"{status}   ·   {pages.Count} page instances   ·   {pages.Sum(p => p.Blocks.Count)} native blocks   ·   {pages.Sum(p => p.Wires.Count)} wires", Mint);
@@ -300,21 +419,112 @@ public partial class MainWindow : Window
         if (original == null && !LoadProject()) return;
         var result = BuildProject();
         if (!StudioDialog.Review(this, original!, result.Project, "Continue to export")) return;
-        var target = new SaveFileDialog { Filter = ProjectFilter, DefaultExt = ".Loxone", FileName = "Compiled.Loxone",
-            Title = "Choose a new file for the compiled project", OverwritePrompt = false };
+        var exportFolder = Path.Combine(Path.GetDirectoryName(originalPath!)!, "Exports");
+        var target = new SaveFileDialog
+        {
+            Filter = ProjectFilter, DefaultExt = ".Loxone", Title = "Export compiled project",
+            InitialDirectory = lastExport == null && Directory.Exists(exportFolder)
+                ? exportFolder : Path.GetDirectoryName(lastExport ?? originalPath!),
+            FileName = Path.GetFileName(lastExport) ?? "Compiled.Loxone", OverwritePrompt = true
+        };
         if (target.ShowDialog(this) != true) return;
-        result.Project.ExportNew(target.FileName);
-        Say($"Compiled {result.Pages.Count} instances   ·   {target.FileName}", Mint);
+        result.Project.ExportCompiled(target.FileName, originalPath!);
+        lastExport = target.FileName;
+        Say($"Exported {lastExport}   ·   Close the project tab in Config before reopening the file.", Mint);
     }
 
-    private void History(bool forward)
+    internal void History(bool forward)
     {
+        var current = nativePage;
         if (!pending) doc.History(forward);
-        Reset();
+        if (current != null && PreviewFailure.Visibility == Visibility.Visible)
+        {
+            pending = false;
+            ReturnToPage(current);
+        }
+        else if (current != null && NativeSurface.PageEditable)
+        {
+            pending = false;
+            if (roomKey != null && CurrentRoom == null) roomKey = Rooms.FirstOrDefault(r => r.Sections.ContainsKey(current.Id!))?.Id;
+            if (CurrentRoom is { } room && !room.Sections.ContainsKey(current.Id!)) OpenRoom(room);
+            else ShowBlueprint(current, NativeSurface.Selected, false);
+        }
+        else if (monitoring && focusedCall >= 0 && focusedCall < doc.Program.Instances.Count &&
+            doc.Program.Instances[focusedCall].Function == doc.Active)
+        {
+            pending = false;
+            ShowCall(focusedCall);
+        }
+        else Reset();
     }
 
     private void Shortcuts(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && dockDrag != null)
+        {
+            dockDrag.ReleaseMouseCapture();
+            e.Handled = true;
+            return;
+        }
+        if (ConnectionLayer.Visibility == Visibility.Visible)
+        {
+            if (e.Key == Key.Escape) { e.Handled = true; Server.DismissPanel(); }
+            return;
+        }
+        if (e.Key == Key.P && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+        {
+            e.Handled = true;
+            Safe(() => BrowsePages(true));
+            return;
+        }
+        if (Library.Visibility == Visibility.Visible && e.Key == Key.Escape)
+        {
+            HideLibrary();
+            (nativePage != null ? NativeSurface : Surface).Focus();
+            e.Handled = true;
+            return;
+        }
+        if (nativePage != null)
+        {
+            if (e.Key == Key.F2 && NativeSurface.PageEditable && CurrentRoom != null)
+            {
+                e.Handled = true;
+                Safe(FocusPageName);
+                return;
+            }
+            if (e.Key == Key.Escape)
+            {
+                pending = false;
+                NativeSurface.Cancel();
+                if (NativeSurface.PageEditable) ShowBlueprint(nativePage, null, false);
+                else if (PreviewFailure.Visibility != Visibility.Visible) Inspect(null);
+                e.Handled = true;
+                return;
+            }
+            if (NativeSurface.PageEditable && Keyboard.FocusedElement is not TextBox &&
+                (e.Key == Key.L && Keyboard.Modifiers == ModifierKeys.Control ||
+                 e.Key == Key.Delete && Keyboard.Modifiers == ModifierKeys.None))
+            {
+                e.Handled = true;
+                if (!e.IsRepeat) Safe(e.Key == Key.L ? ArrangePage : DeletePageSelection);
+                return;
+            }
+            if (NativeSurface.PageEditable && Keyboard.FocusedElement is not TextBox &&
+                Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Space or Key.F5)
+            {
+                e.Handled = true;
+                Safe(() => { if (e.Key == Key.F5) Validate(); else AddAt(null); });
+                return;
+            }
+            if (Keyboard.FocusedElement is TextBox &&
+                !(Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key is Key.S or Key.O or Key.N)) return;
+            if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                NativeSurface.Fit();
+                e.Handled = true;
+            }
+            if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control) || e.Key is not (Key.S or Key.O or Key.N or Key.Z or Key.Y)) return;
+        }
         if (e.Key == Key.Escape)
         {
             HideLibrary();
@@ -353,7 +563,7 @@ public partial class MainWindow : Window
             Edit(() => { foreach (var key in keys) doc.SetNode(key, null, null); }, true);
         }
         else if (Surface.SelectedTarget is string pin) Edit(() => doc.Disconnect(pin), true);
-        else if (member != null) Edit(() => doc.SetMember(member.Value, selected, null), true);
+        else if (member != null) Edit(() => doc.SetMember(member.Value, selected, null, index: original?.Index), true);
         else if (page >= 0) Edit(() => doc.SetPage(page, null), true);
         else if (selected != null && doc.Graph.Nodes.ContainsKey(selected))
             Edit(() => doc.SetNode(selected, null, null), true);
@@ -364,7 +574,8 @@ public partial class MainWindow : Window
         if (!pending) return;
         apply?.Invoke();
         pending = false;
-        Render();
+        if (nativePage != null && NativeSurface.PageEditable) ShowBlueprint(nativePage, NativeSurface.Selected, false);
+        else Render();
     }
 
     private void Edit(Action change, bool clear = false)
@@ -378,10 +589,13 @@ public partial class MainWindow : Window
 
     private void Switch(string function)
     {
-        bool same = function == doc.Active;
         Flush();
-        if (!same) doc.Active = function;
+        var origin = browsing ? returnPage ?? entries.FirstOrDefault(e => e.Id != null && e.Calls.Contains(focusedCall)) : null;
+        doc.Active = function;
+        browsing = origin != null;
         Reset();
+        returnPage = origin;
+        RefreshExplorer();
     }
 
     private void Pick(string? id, Member? kind = null, int instance = -1, string? wire = null)
@@ -389,6 +603,7 @@ public partial class MainWindow : Window
         bool same = id != null && id == selected && kind == member;
         Flush();
         if (same) id = selected;
+        Surface.Selection.Clear();
         selected = id; member = kind; page = instance;
         Surface.SelectedTarget = wire;
         Render();
@@ -408,6 +623,7 @@ public partial class MainWindow : Window
         Surface.Refresh(doc);
         BuildBrowser();
         Details();
+        RefreshExplorer();
         if (fit) Surface.Fit();
     }
 
@@ -419,7 +635,7 @@ public partial class MainWindow : Window
         var id = BlueprintDocument.Unique(key, doc.Graph.Nodes.Keys.Append("in").Append("out"));
         var node = call ? new Node(Call: name) : new Node(Native: name);
         if (!call)
-            foreach (var (arg, spec) in Primitive.Get(name).Parameters)
+            foreach (var (arg, spec) in Primitive.Get(name).Parameters.Where(p => p.Value.Inherit != true))
                 node.Args[arg] = spec.Default.ValueKind == JsonValueKind.Undefined ?
                     JsonSerializer.SerializeToElement(1) : spec.Default;
         for (int attempt = 0; attempt < 30 && doc.Graph.Layout?.Values.Any(v =>
@@ -429,28 +645,65 @@ public partial class MainWindow : Window
         Pick(id);
     }
 
-    private void ShowLibrary(Point p, NodePosition position)
+    private void ShowLibrary(Point p, NodePosition position, bool onPage = false)
     {
         Flush();
+        var canvas = onPage ? NativeSurface : Surface;
+        NodeDestination.Visibility = NodeSource.Visibility = Visibility.Collapsed;
+        NodeSource.ItemsSource = null;
+        if (onPage && Scene!.Room != null && Scene.Captions.Count != 0)
+        {
+            var sources = SectionSources(SectionId);
+            NodeSource.ItemsSource = entries.Where(entry => sources.Contains(entry.Id)).ToList();
+            NodeSource.SelectedItem = nativePage;
+            NodeDestination.Text = Scene.Captions[SectionId] + (sources.Length > 1 ? "  ·  Choose Config page" : "  ·  " + nativePage!.Title);
+            NodeDestination.Visibility = Visibility.Visible;
+            if (sources.Length > 1) NodeSource.Visibility = Visibility.Visible;
+        }
+
+        void Insert(string name, bool call)
+        {
+            HideLibrary();
+            if (!onPage) { InsertBlock(name, call, position); return; }
+            if (!NativeSurface.PageEditable) return;
+            if (NodeSource.SelectedItem is ExplorerPage { Id: { } source }) ActivateSource(source, SectionId);
+            if (call) ConfigureCall(name, position, p);
+            else Place(new(Native: name), position, []);
+        }
         LibraryList.Children.Clear();
         void Item(string name, bool call)
         {
-            var item = Btn(LibraryList, name, () => InsertBlock(name, call, position),
+            var item = Btn(LibraryList, call ? name : BlockNames.Display(name), () => Insert(name, call),
                 call ? "C6AAFF" : "D6E4F9", icon: call ? "\uE8F1" : "\uECAA");
             item.HorizontalContentAlignment = HorizontalAlignment.Left;
-            item.Tag = name;
+            item.Tag = call ? name + " " + doc.Program.Functions[name].Category : BlockNames.Search(name);
+            if (!call && BlockNames.Display(name) != name) item.ToolTip = "Config · " + name;
         }
 
-        var others = doc.Program.Functions.Keys.Where(n => n != doc.Active).ToArray();
-        if (others.Length > 0) Heading(LibraryList, "Call function");
-        foreach (var name in others) Item(name, true);
-        Heading(LibraryList, "Flow and variables");
-        foreach (var name in Primitive.Names.Where(Primitive.IsStudio).Order()) Item(name, false);
+        foreach (var category in FunctionGroups(onPage ? null : doc.Active))
+        {
+            Heading(LibraryList, category.Key.Length == 0 ? "Call function" : "Call · " + category.Key);
+            foreach (var name in category) Item(name, true);
+        }
+        if (onPage && !doc.Program.Functions.ContainsKey(RoomShadeTemplate))
+        {
+            Heading(LibraryList, "Templates");
+            var template = Btn(LibraryList, RoomShadeTemplate, () => Insert(RoomShadeTemplate, true),
+                "C6AAFF", icon: "\uE8F1", tip: "Two buttons and two motor outputs. Uses an existing Automatic Shading controller.");
+            template.HorizontalContentAlignment = HorizontalAlignment.Left;
+            template.Tag = RoomShadeTemplate + " Shading blinds";
+        }
+        if (!onPage)
+        {
+            Heading(LibraryList, "Flow and variables");
+            foreach (var name in Primitive.Names.Where(Primitive.IsStudio).Order()) Item(name, false);
+        }
         Heading(LibraryList, "Native blocks");
-        foreach (var name in Primitive.Names.Where(n => !Primitive.IsStudio(n)).Order()) Item(name, false);
-        Library.MaxHeight = Math.Min(450, Surface.ActualHeight);
-        Library.Margin = new(Math.Clamp(p.X, 0, Math.Max(0, Surface.ActualWidth - 240)),
-            Math.Clamp(p.Y, 0, Math.Max(0, Surface.ActualHeight - Library.MaxHeight)), 0, 0);
+        foreach (var name in Primitive.Names.Where(n => onPage ? PageCompiler.Creatable(n) : !Primitive.IsStudio(n)).OrderBy(BlockNames.Display))
+            Item(name, false);
+        Library.MaxHeight = Math.Min(450, canvas.ActualHeight);
+        Library.Margin = new(Math.Clamp(p.X, 0, Math.Max(0, canvas.ActualWidth - 240)),
+            canvas.Margin.Top + Math.Clamp(p.Y, 0, Math.Max(0, canvas.ActualHeight - Library.MaxHeight)), 0, 0);
         Library.Visibility = Visibility.Visible;
         NodeSearch.Text = "";
         NodeScroll.ScrollToTop();

@@ -7,10 +7,34 @@ using System.Text.Json;
 
 namespace LoxoneStudio.Editor;
 
-internal enum ConnectionKind { Ftp, Live }
+internal enum ConnectionKind { Ftp, Live, Miniserver }
 
 internal sealed record ConnectionProfile(Guid Id, string Name, string Host, int Port, string User,
-    string Fingerprint, string Serial, bool Reconnect);
+    string Fingerprint, string Serial, bool Reconnect, int HttpsPort = 443, ConnectionKind? Legacy = null,
+    int Gen1Port = 80, string Gen1Key = "")
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Label => Legacy == null ? Name : $"{Name} (old {Legacy} profile)";
+}
+
+// Old passwords were authorized for just one transport. Offer their settings
+// for migration without sending a Live-only password over plaintext FTP.
+internal sealed class SharedProfiles : IConnectionProfiles
+{
+    private readonly WindowsProfiles shared = new(ConnectionKind.Miniserver);
+    private readonly WindowsProfiles ftp = new(ConnectionKind.Ftp), live = new(ConnectionKind.Live);
+    public ConnectionProfile[] List() => [
+        .. shared.List(),
+        .. ftp.List().Select(p => p with { Legacy = ConnectionKind.Ftp, Reconnect = false }),
+        .. live.List().Select(p => p with { Legacy = ConnectionKind.Live, Port = 21, HttpsPort = p.Port, Reconnect = false })
+    ];
+    public string PasswordFor(ConnectionProfile selected) => selected.Legacy == null
+        ? shared.PasswordFor(selected) : throw new InvalidDataException("Enter a password for the shared connection.");
+    public void Save(ConnectionProfile profile, string password) => shared.Save(profile, password);
+    public void Forget(Guid id) => shared.Forget(id);
+    internal void ForgetLegacy(ConnectionProfile profile) =>
+        (profile.Legacy == ConnectionKind.Live ? live : ftp).Forget(profile.Id);
+}
 
 internal interface IConnectionProfiles
 {
@@ -95,7 +119,9 @@ internal sealed class WindowsProfiles(ConnectionKind kind, Guid? isolatedScope =
             if (profile == null || profile.Id == Guid.Empty || Target(profile.Id) != item.Target ||
                 string.IsNullOrWhiteSpace(profile.Name) || string.IsNullOrWhiteSpace(profile.Host) ||
                 string.IsNullOrWhiteSpace(profile.User) || string.IsNullOrWhiteSpace(profile.Serial) ||
-                profile.Fingerprint == null || profile.Port is < 1 or > 65535)
+                profile.Fingerprint == null || profile.Port is < 1 or > 65535 || profile.HttpsPort is < 1 or > 65535 ||
+                profile.Gen1Port is < 1 or > 65535 || profile.Gen1Key == null ||
+                profile.Gen1Key.Length != 0 && (profile.Gen1Key.Length != 64 || !profile.Gen1Key.All(Uri.IsHexDigit)))
                 throw new InvalidDataException("Invalid connection profile.");
             if (expected != null)
             {

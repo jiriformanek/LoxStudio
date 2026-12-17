@@ -4,6 +4,46 @@ LoxoneStudio compiles reusable functions into editable Loxone Config projects. T
 
 ## Blueprint editor
 
+On Windows x64, run `./publish.ps1` from PowerShell to produce **Build/LoxoneStudio.exe**. It uses the .NET 10 Desktop Runtime and includes the example templates. Publishing updates only the executable. If **Home.loxstudio** sits beside it, Studio opens that workspace on startup. The workspace names the Blueprint JSON, source Config file and initial page. Keep those files together. When an **Exports** folder exists beside the source, the first export dialog opens there.
+
+A function can wire an input straight to an output. Studio keeps both sides of the call visible. The compiler connects the source directly to the destination in Config. If a page preview fails, open the affected function in Details, correct the wiring and retry the preview. Viewing the original Config is a separate action.
+
+Select **Pages** or press **Ctrl+P**. **Studio** groups Config page titles with a common three-digit room number into one workspace. The remaining pages start separately. **Config** lists every native page individually. Search by room, section, source title or function.
+
+To rename a Studio page, open it and press **F2**, or click empty canvas space and edit **Studio page name** in Details. Press **Enter** or choose **Rename**, then **Save**. **Esc** cancels the edit. The original Config page names and connections stay unchanged.
+
+Numbered rooms automatically group the existing blocks into **Lights**, **Shades**, **Heat**, **Audio** and **Others**. Empty sections stay hidden. The editor uses the controllers, function categories, names and nearby wiring to sort blocks. Select a block and choose a section in **Details** to correct its placement, or drag it to another frame. Choose **Auto** to restore automatic assignment. Room layouts and section choices are saved in the Blueprint JSON.
+
+Open **Page mapping** to add Studio pages and choose their Config sources. Enable **Group blocks into Lights, Shades, Heat, Audio and Others** for a custom room. Disable it for one named section per Config page. You can show the same Config page in multiple workspaces. They share the underlying logic. Moving a block between room sections keeps it on its original Config page. Choose **Apply mapping**, then **Save**.
+
+**All sections** fits the room. Click a section to focus its frame. **Add node** targets the active section. When several Config pages contribute to a section, select the destination in **Add node**. **Original** shows the active Config page. **Auto layout** or **Ctrl+L** arranges each section or the current function. Page wires route around cards with rounded bends, and parallel connections use separate paths where space allows. Undo with **Ctrl+Z**. Drag either side divider to resize a panel.
+
+In **Functions**, the library and the active function have separate scroll areas. Drag the horizontal divider to change their heights. Click the function's **Properties** button and enter an optional category. The library and both add-node menus group functions by category. Both menus support search by name or category.
+
+Drag a panel header to the left, right, top or bottom of the workspace. Release when the preview appears. Panels on the same edge share space with a resizable divider. The **⋯** menu also offers docking, **Float** and **Reset panel layout**. Closing a floating panel returns it to its dock. Studio remembers dock positions and sizes on this PC. Floating windows reopen docked.
+
+- Click a native block to edit its title, numeric defaults and available inversion or remanence settings. Follow the links in **Details** to inspect connected nodes or other pages. Device definitions, specialized controller settings and cross-page wiring stay in Config.
+- Click a purple call to override parameters for this use. **Edit hardware bindings** opens the hardware picker for a mapped instance. Double-click the node to edit the shared function. **Back to page** returns to the page.
+- Right-click the canvas to open the searchable block menu at the pointer. **Add node** and **Space** open the same menu for the current section. Choose a destination Config page when multiple sources share a section. Functions with defaults and a single matching controller are placed immediately. Details prompts for missing values or a choice between controllers. Wire the call to local signals, including existing physical and virtual I/O references. New calls need native endpoints for their ports.
+- **Shift-click** toggles a block. **Left-drag** from the background to select blocks in a rectangle. **Shift-drag** adds to the selection. Drag any selected block to move them together. In a room, use **Details** to assign the selection to a section. **Esc** clears the selection. Pan with the middle button or **Alt + left-drag**.
+- Select a block and press **Delete** or use **Delete block** near the top of Details. Shift-click or box-select a group to delete it together. **Ctrl+Z** restores the whole edit. Deleting a call removes that use and its local logic. The shared function, hardware references and existing controllers wrapped by the call remain available. Edit hardware references and cross-page wiring in Config.
+- Drag between pins to replace a driver. Hover over a wire to highlight its route and both endpoints. Click a wire and press **Delete** or use **Delete wire** in Details. Right-click a single-driver input to disconnect it. Use **×** in **Connections** to remove individual wires. Use **Ctrl+Z** and **Ctrl+Y** to undo and redo. **Original** shows a read-only comparison with the source.
+- Select a wire on a page or in a function and choose **Use connector** in Details. Matching colored tags replace the long line. Hover over either tag to highlight both. Drag a tag to open space, double-click to jump to the other end, or click to select the connection. In Details, choose **Reset positions** for automatic placement or **Show full wire** to restore the line. The Blueprint JSON stores each position relative to its pin. Compiling still emits the same connection.
+- Disconnecting a button branch keeps it visible in Studio. Compilation omits disconnected logic and its outgoing wires while preserving other drivers, hardware, and controllers. **F5** shows the number of skipped blocks. Reconnect the input to restore the branch.
+- **Save** records changes and layout in the JSON file. Keep the matching original Config file. **Validate** checks the combined project. **Compile** reviews differences and exports a native file. Choose an existing output and confirm to replace it. The loaded source project stays separate. If Config already has the project open, close its tab before reopening the export to reload the wiring. Moving a node only affects Studio layout.
+
+Use **Functions** to create a reusable function or to open **Studio → Reconstruct project** and discover matching patterns.
+
+**One block per blind.** Right-click in **Shades**, search for **Room Shade** and choose the template. It wraps an existing **Automatic Shading** controller on the selected Config page. Choose the window in Details if there are several. Connect the two buttons to `up` and `down`. Existing motor connections stay in place. Otherwise wire `motorUp` and `motorDown` to the corresponding output references. Review any existing button or group logic before replacing it. The template does not remove other controllers or their wiring.
+
+Double-click **Room Shade** to edit the shared [function](examples/shade-control.json). Select an individual call to change button timings or override any of its 23 controller settings. Leave a controller override blank to keep that blind's Config value. For a group of blinds, use **Central Shading** and select its members in Details. Its outputs count blinds and cannot drive the two motor wires.
+
+To open a saved Blueprint and its offline source together, open a local `.loxstudio` file. Paths are relative to that file. A file named `Home.loxstudio` next to the executable loads at startup when no command-line arguments are supplied. Keep this file and the referenced home files private.
+
+```json
+{ "Blueprint": "my-home.json", "Project": "my-home.Loxone", "Page": "103" }
+```
+
 Try [the two-room example](examples/floor.json) to see arrays of room data, shared functions and automatic tests. The [workspace guide](docs/workspace.md) covers project reconstruction, offline hardware sync, the function language, editing shortcuts and compiler optimization.
 
 Open **Studio** to extract functions, find repeated native wiring, simulate logic offline or review compilation changes. Try [ComfortAlert](examples/comfort.json) with **Studio → Simulate offline → Run function**. The [Blueprint tools guide](docs/studio-tools.md) covers numeric signals, variables, execution pulses and the simulator.
@@ -21,27 +61,29 @@ The editor opens an untitled copy of [RoomLight](examples/lighting.json). Use **
 3. Use **+** beside each sidebar section to add functions, typed ports, parameters and page instances. Right-click the canvas or use **Add node** to insert a native block or call another function. Double-click a call to open its definition.
 4. Drag from an output pin to an input pin to connect them. A new connection replaces that input's driver. Right-click an input to disconnect it. Select a wire or block and press Delete to remove it. Undo and redo use Ctrl+Z and Ctrl+Y.
 5. Drag blocks to arrange them. Pan by dragging the background, zoom with the wheel and press F to fit. The JSON stores the canvas layout separately from Config drawing coordinates.
-6. **Validate** (F5) checks expansion for the configured page instances. With a Config project loaded it also checks the hardware bindings by compiling in memory. **Compile** writes a new native file. Open the output in Config to review it.
+6. **Validate** (F5) checks expansion for the configured page instances. With a Config project loaded it also checks the hardware bindings by compiling in memory. **Compile** writes the selected output. Close any open project tab in Config before loading that file. Studio functions expand into editable native blocks on the mapped pages.
 
 For a new function, choose a name in **Details**. Add inputs, outputs and parameters, connect the blocks, then add a page instance or call it from an existing function. See [the subgraph guide](SUBGRAPHS.md) for native matching rules and the supported blocks.
 
 ## Remember a connection
 
-In **Miniserver** or **Live**, choose **New**, enter a profile name and connection details, then check **Remember connection** before connecting. The name defaults to the host. A successful connection saves the profile and password in [Windows Credential Manager](https://learn.microsoft.com/en-us/windows/win32/api/wincred/ns-wincred-credentialw) for the current Windows user on this computer. FTP and Live use separate profiles, so a saved Live password cannot be used for FTP.
+Click the **Miniserver** name in the upper-right panel to set up a shared host, user and password. **Ready** means a login succeeded. **Connected** means the Live stream is open. The bell shows the latest connection message and the information icon shows the host and ports. The lower row offers download, upload review, local validation (F5) and **LIVE**.
 
-- **Connect on open** optionally reconnects once when you open that dialog, including after a Studio restart. Studio selects the most recently saved profile matching the loaded project serial. Without a project, the FTP dialog selects its most recently saved profile. Opening Studio alone sends no credentials. Upload always needs confirmation.
-- Select a saved profile and leave the password blank to reuse it. To change the password, enter a new one and reconnect. Changing the host, port, user or certificate fingerprint requires entering the password again. Changes to the name and reconnect setting also take effect on the next successful connection.
-- Choose **New** before setting up another server. **Forget** deletes the selected profile and its password after confirmation. Unchecking **Remember connection** leaves an existing saved profile unchanged.
+Studio uses the FTP port for transfers. For Live it selects the HTTP port for [Gen 1 serial numbers](https://www.loxone.com/enen/kb/initial-setup-miniserver/) and the HTTPS port otherwise. **New** clears the current connection. Changing the host, user, a port or an existing trusted fingerprint clears the password. Closing Studio also clears the in-memory connection.
 
-Connection settings include the address, port, username, project serial, reconnect preference and any Live certificate fingerprint. Studio never saves email codes or session tokens. It does not write connection profiles into project files or the repository. If Windows storage is unavailable, you can still connect manually. Only enable automatic FTP connections on a trusted network because FTP sends the password in clear text.
+- With a project loaded, enter your login and choose **Save password** to save the shared FTP and Live profile in [Windows Credential Manager](https://learn.microsoft.com/en-us/windows/win32/api/wincred/ns-wincred-credentialw) without contacting the Miniserver. The profile includes the ports, project serial and any verified fingerprint. When the box shows **Saved password**, connect directly. Typing overrides the stored password and clearing the box restores it. **Forget** deletes the selected credential after confirmation.
+- **Remember connection** updates the saved profile after a program download or once Live verifies the project serial, even if the state stream fails to start. For an existing shared profile, Studio also saves the first Gen 1 fingerprint as soon as you confirm it. After a manual save, **Connect on open** takes effect once Studio verifies the project.
+- Older FTP and Live profiles are labeled separately. Select one to reuse its settings, enter the password and choose **Save password** to create a shared profile. Select the new profile by its plain name next time. The older password stays in its original credential until you forget that profile.
+- **Connect on open** uses the most recent matching shared profile when you first open **Miniserver** or **Live**. The former reads a program over FTP, the latter starts Live monitoring. Opening Studio alone sends no credentials. Upload always requires confirmation.
+- Use FTP only on a trusted LAN or VPN. It sends credentials and project data in clear text. Studio does not save email codes or Live session tokens.
 
 ## Connect to a Miniserver and upload a program
 
 The Windows editor can stage a program for the **next Miniserver restart**. This feature is experimental. It uses passive FTP and the [community-documented backup and upload format](https://github.com/discostu105/loxli/blob/main/COMMANDS.md#loxone-config). Studio does not restart the controller. Test on a spare Miniserver first.
 
-1. Use a trusted LAN or VPN. FTP sends credentials and project data in clear text. In **Miniserver**, enter the host or IPv4 address, FTP port (normally 21), user and password. **Connect** reads the latest dated ZIP in `/prog`. Check the address and project serial. Unless you opt in to saving a profile, Studio keeps the address, port and user in memory only.
-2. Choose **Load server copy** to save a new private `.Loxone` file and use it for hardware bindings. This keeps your current blueprint. Review the instances and run **Validate**. Skip downloading a second local copy if your loaded project already matches exactly.
-3. Finish edits in Config and the app first. Open **Miniserver**, connect again and choose **Upload program**. Studio compiles the current blueprint including unsaved edits. Choose a new private backup ZIP path. Check the target and pages before confirming. The entire running project will be replaced at the next restart. App and user edits outside the backup can be lost.
+1. Use a trusted LAN or VPN. FTP sends credentials and project data in clear text. In **Miniserver**, enter the host or IPv4 address, FTP port (normally 21), user and password. **Read program** reads the newest dated `.zip` or `.LoxCC` file in `/prog`. Check the address and project serial. Unless you opt in to saving a profile, Studio keeps the address, port and user in memory only.
+2. Choose **Load server copy** to save a new private `.Loxone` file and use it for hardware bindings. This keeps your current blueprint. Review the instances and run **Validate**. Skip downloading a second local copy if your loaded project already matches exactly. A standalone `.LoxCC` is read-only in Studio. Upload requires the latest program to be a ZIP so Studio can preserve the companion files.
+3. Finish edits in Config and the app first. Open **Miniserver**, choose **Read program**, then **Upload program**. Studio compiles the current blueprint including unsaved edits. Choose a new private backup ZIP path. Check the target and pages before confirming. The entire running project will be replaced at the next restart. App and user edits outside the backup can be lost.
 4. Studio saves and verifies the original ZIP, replaces only the program inside a copy, uploads a temporary file and compares the downloaded bytes. It checks for changes again before renaming the file to `/prog/sps_new.zip` and reading it back. A verified upload confirms the staged file only. Schedule a safe restart separately, then check the running project in Config.
 
 Studio supports a single configured Miniserver with format 285 and a dated backup containing `sps0.LoxCC`. It preserves companion files such as the app catalogue and permissions without regenerating them. Use Config for changes requiring an updated catalogue or access rights. Studio blocks upload on a changed backup, a pending program or detected edits in `/sys/custom`. FTP cannot lock out concurrent writers. If a transfer is interrupted, check the pending file before restarting or retrying. Keep the original ZIP and downloaded project private for recovery.
@@ -50,23 +92,34 @@ The tests exercise compilation with a local sample and upload to a loopback FTP 
 
 ## Monitor a running Miniserver
 
-**Live** opens a read-only view of your local blueprint. The Miniserver supplies the readings. Studio checks the project serial, but it cannot verify that the running program has the same wiring. Load a recent server copy and review your bindings before interpreting the overlay.
+**Live** displays read-only values directly on the current project page. It checks the Miniserver serial. Your local wiring may still differ from the deployed program.
 
-![Live monitor with fictional published states linked manually on RoomLight](docs/live-monitor.png)
+![Live values on the Studio canvas with fictional signals](docs/live-monitor.png)
 
-1. Load a native project and a blueprint with page instances. Click **Live** and select an instance. Enter a Miniserver host name, HTTPS port (usually 443), user with web access and password. Click **Connect**. If prompted for an email code, enter the code and password and connect again.
-2. The connection uses secure WebSockets (WSS) and Windows certificate validation. For a private certificate or direct IP connection, expand **Certificate** and supply the independently verified SHA-256 fingerprint of the server certificate. This pins the connection to that exact certificate instead of using Windows trust. Live mode requires WSS and does not use FTP.
-3. Search **Published states** by room, control, state or UUID. Hover for the full reading and ID. **+ Watch** keeps a reading visible across instance changes. Zoom with the wheel and drag to pan.
-4. Studio matches exact published connector IDs. Click a pin to inspect its link. To map an unmatched signal or override a match, select a published state and click **Link pin**. This links the source and all destinations on that blueprint signal for this instance. **Reset link** restores automatic matching. Manual links describe your interpretation of the signal.
-5. Green means a nonzero number, blue means zero and a dash means there is no reading. The monitor refreshes with the latest readings every 100 ms, so short pulses can be missed. Disconnecting clears the readings, watch list and manual links. Nothing is written to the blueprint or controller.
+1. Load a project and choose **Live**. If prompted, use the shared Miniserver settings and choose **Start Live**. Live works independently of FTP. Enter an email code only if requested.
+2. Studio chooses the connection from the loaded project's serial. A changed fingerprint always requires verification and a fresh password.
+   - **Gen 1** uses the HTTP port (normally 80) with [encrypted sign-in](https://www.loxone.com/enen/wp-content/uploads/sites/3/2026/04/1700_Communicating-with-the-Miniserver.pdf#page=9). Use a trusted LAN or VPN because the structure and live readings are unencrypted. On first use, compare the displayed SHA-256 fingerprint of the RSA public key (DER SubjectPublicKeyInfo) with one obtained independently, for example over a direct cable to the Miniserver. If they match, choose **I verified this**, then **Start Live** again. Select **Remember connection** before connecting to keep the verified key for future sessions.
+   - **Newer Miniservers** use secure WebSockets on the HTTPS port (normally 443). For IPv4, Studio connects directly to the entered IP using [Loxone’s TLS hostname format](https://github.com/Loxone/lxcommunicator#establish-a-tls-connection-https-and-wss) with the project serial. For a custom certificate, enter its host name. Studio uses Windows trust by default. If validation fails, independently compare the displayed SHA-256 fingerprint with the server certificate before choosing **I verified this**. Re-enter the password and retry.
+3. Browse **Pages**, switch to original wiring or double-click a function. Green means a nonzero number, blue means zero and a dash indicates no reading. The block header can show labeled states for its control. Pins and wires follow matched connector IDs and unambiguous links.
+4. Search the sidebar by room, state or UUID. Use **+ Watch** to keep a state visible across pages. To link a signal manually, select a pin and a published state, then choose **Link pin**. **Reset link** restores automatic matching.
+5. Click a pin to inspect it or drag between pins to edit the local Blueprint. You can edit, undo, save, validate and compile with Live running. Displayed values follow local wiring, so they can differ from the deployed logic. **Esc** cancels an edit or closes the menu. Choose **STOP** before downloading or uploading. Disconnecting clears the readings, watch list and manual links. No control commands are sent. The display refreshes every 100 ms and can miss short pulses.
 
-The [Miniserver API](https://www.loxone.com/enen/kb/api/) publishes visualization states. Internal timers and logic pins may be unavailable. Live mode displays numeric and text states and cannot force values. The test suite uses a local TLS WebSocket simulator and an offscreen editor with fictional data. Set `LOXONESTUDIO_LIVE_PREVIEW` to an absolute PNG path to regenerate the preview.
+The [Miniserver API](https://www.loxone.com/enen/kb/api/) publishes visualization states. Internal timers and logic pins may be unavailable. Live mode displays numeric and text states and cannot force values. The test suite uses local Gen 1 and TLS WebSocket simulators and an offscreen editor with fictional data. Set `LOXONESTUDIO_LIVE_PREVIEW` to an absolute PNG path to regenerate the preview.
 
 ## Manage multiple rooms
 
 For a pattern repeated many times on a single page, open [stored-switch.json](examples/stored-switch.json). **Instances → Find matches** lists each compatible switch separately. See [repeated switches](SUBGRAPHS.md#repeat-a-function-on-the-same-page) for the selection rules.
 
-For an example with two levels of nested calls, open [shading.json](examples/shading.json). Use **Instances → Find matches** to discover compatible pages for `RoomShade` or `GroupShade`. The [shading guide](SUBGRAPHS.md#reuse-the-shade-controls) explains the button logic and import steps.
+Open [shade-control.json](examples/shade-control.json) and select **Functions → Shading → ShadeControl**. Place one **ShadeControl** on the room page for each button pair. Connect the two inputs to the physical or virtual up and down buttons. The same function works with individual and group controllers.
+
+| Gesture | Up | Down |
+|---|---|---|
+| Single click | `stepUp` → InputTriggerUp | `stepDown` → InputTriggerDown |
+| Double click | `horizontalShade` → Shade | `automaticMode` → ShadeAuto.enable |
+| Hold | `fullyUp` → EndUp | `fullyDown` → EndDown |
+| Triple click | `morning` → optional morning signal | Unused |
+
+Connect **morning** only for selected button pairs. Leave the pin unwired elsewhere. Each call can override the hold threshold, click window and pulse duration. **ShadeAuto** remembers the request until reset and starts a delayed reactivation pulse. **ShadeWake** handles the separate scheduled wake request and permission check. Weather, safety and room-specific commands stay on the page. See the [earlier example](examples/shading.json) for hardware-bound controller wrappers.
 
 ![Page instances for RoomLight with fictional device names](docs/page-instances.png)
 

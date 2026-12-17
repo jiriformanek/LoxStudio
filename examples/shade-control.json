@@ -1,0 +1,339 @@
+{
+  "functions": {
+    "ShadeControl": {
+      "category": "Shading",
+      "inputs": {
+        "up": "Boolean",
+        "down": "Boolean"
+      },
+      "outputs": {
+        "stepUp": "Boolean",
+        "horizontalShade": "Boolean",
+        "morning": "Boolean",
+        "fullyUp": "Boolean",
+        "stepDown": "Boolean",
+        "automaticMode": "Boolean",
+        "fullyDown": "Boolean"
+      },
+      "parameters": {
+        "hold": {
+          "type": "Duration",
+          "default": 0.25
+        },
+        "clickWindow": {
+          "type": "Duration",
+          "default": 0.5
+        },
+        "pulse": {
+          "type": "Duration",
+          "default": 0.1
+        }
+      },
+      "nodes": {
+        "upKey": {
+          "call": "ShadeButton",
+          "args": {
+            "hold": "$hold",
+            "clickWindow": "$clickWindow",
+            "pulse": "$pulse"
+          }
+        },
+        "downKey": {
+          "call": "ShadeButton",
+          "args": {
+            "hold": "$hold",
+            "clickWindow": "$clickWindow",
+            "pulse": "$pulse"
+          }
+        }
+      },
+      "wires": [
+        { "from": "in.up", "to": "upKey.in.button" },
+        { "from": "in.down", "to": "downKey.in.button" },
+        { "from": "upKey.out.single", "to": "out.stepUp" },
+        { "from": "upKey.out.double", "to": "out.horizontalShade" },
+        { "from": "upKey.out.triple", "to": "out.morning" },
+        { "from": "upKey.out.held", "to": "out.fullyUp" },
+        { "from": "downKey.out.single", "to": "out.stepDown" },
+        { "from": "downKey.out.double", "to": "out.automaticMode" },
+        { "from": "downKey.out.held", "to": "out.fullyDown" }
+      ],
+      "layout": {
+        "in": { "x": 0, "y": 180 },
+        "upKey": { "x": 330, "y": 0 },
+        "downKey": { "x": 330, "y": 300 },
+        "out": { "x": 730, "y": 108 }
+      }
+    },
+    "ShadeButton": {
+      "category": "Shading",
+      "inputs": {
+        "button": "Boolean"
+      },
+      "outputs": {
+        "single": "Boolean",
+        "double": "Boolean",
+        "triple": "Boolean",
+        "held": "Boolean"
+      },
+      "parameters": {
+        "hold": {
+          "type": "Duration",
+          "default": 0.25
+        },
+        "clickWindow": {
+          "type": "Duration",
+          "default": 0.5
+        },
+        "pulse": {
+          "type": "Duration",
+          "default": 0.1
+        }
+      },
+      "nodes": {
+        "press": {
+          "native": "LongClick",
+          "args": {
+            "Max": "$hold",
+            "Time": "$pulse"
+          }
+        },
+        "clicks": {
+          "native": "MultiClick",
+          "args": {
+            "Max": "$clickWindow",
+            "Time": "$pulse"
+          }
+        },
+        "longer": {
+          "native": "Or",
+          "args": {}
+        },
+        "held": {
+          "native": "Or",
+          "args": {}
+        }
+      },
+      "wires": [
+        { "from": "in.button", "to": "press.in.InputTrigger" },
+        { "from": "press.out.Q1", "to": "clicks.in.InputTrigger" },
+        { "from": "clicks.out.Q1", "to": "out.single" },
+        { "from": "clicks.out.Q2", "to": "out.double" },
+        { "from": "clicks.out.Q3", "to": "out.triple" },
+        { "from": "press.out.Q2", "to": "held.in.I1" },
+        { "from": "press.out.Q3", "to": "longer.in.I1" },
+        { "from": "press.out.Q4", "to": "longer.in.I2" },
+        { "from": "longer.out.Q", "to": "held.in.I2" },
+        { "from": "held.out.Q", "to": "out.held" }
+      ],
+      "layout": {
+        "in": { "x": 0, "y": 200 },
+        "press": { "x": 220, "y": 200 },
+        "clicks": { "x": 595, "y": 0 },
+        "longer": { "x": 555, "y": 425 },
+        "held": { "x": 855, "y": 340 },
+        "out": { "x": 1170, "y": 135 }
+      }
+    },
+    "Room Shade": {
+      "category": "Shading",
+      "inputs": { "up": "Boolean", "down": "Boolean" },
+      "outputs": { "motorUp": "Boolean", "motorDown": "Boolean" },
+      "parameters": {
+        "hold": { "type": "Duration", "default": 0.25 },
+        "clickWindow": { "type": "Duration", "default": 0.5 },
+        "pulse": { "type": "Duration", "default": 0.1 },
+        "TimeEnd": { "type": "Duration", "inherit": true },
+        "TimeEndDown": { "type": "Duration", "inherit": true },
+        "Type": { "type": "Number", "inherit": true },
+        "WP": { "type": "Number", "inherit": true },
+        "Rdd": { "type": "Number", "inherit": true },
+        "MinPulse": { "type": "Number", "inherit": true },
+        "DblClk": { "type": "Number", "inherit": true },
+        "TimeBlock": { "type": "Number", "inherit": true },
+        "Back": { "type": "Number", "inherit": true },
+        "TurnOffset": { "type": "Number", "inherit": true },
+        "Deadtime": { "type": "Number", "inherit": true },
+        "MinMove": { "type": "Number", "inherit": true },
+        "Dir": { "type": "Number", "inherit": true },
+        "DirTol": { "type": "Number", "inherit": true },
+        "DirTol2": { "type": "Number", "inherit": true },
+        "Width": { "type": "Number", "inherit": true },
+        "Space": { "type": "Number", "inherit": true },
+        "AutoShadeEnd": { "type": "Number", "inherit": true },
+        "AutMode": { "type": "Number", "inherit": true },
+        "AutoShadeTime": { "type": "Number", "inherit": true },
+        "SRoff": { "type": "Number", "inherit": true },
+        "SSoff": { "type": "Number", "inherit": true },
+        "SO": { "type": "Number", "inherit": true }
+      },
+      "nodes": {
+        "buttons": {
+          "call": "ShadeControl",
+          "args": { "hold": "$hold", "clickWindow": "$clickWindow", "pulse": "$pulse" }
+        },
+        "blind": {
+          "native": "AutoJalousie",
+          "args": {
+            "TimeEnd": "$TimeEnd",
+            "TimeEndDown": "$TimeEndDown",
+            "Type": "$Type",
+            "WP": "$WP",
+            "Rdd": "$Rdd",
+            "MinPulse": "$MinPulse",
+            "DblClk": "$DblClk",
+            "TimeBlock": "$TimeBlock",
+            "Back": "$Back",
+            "TurnOffset": "$TurnOffset",
+            "Deadtime": "$Deadtime",
+            "MinMove": "$MinMove",
+            "Dir": "$Dir",
+            "DirTol": "$DirTol",
+            "DirTol2": "$DirTol2",
+            "Width": "$Width",
+            "Space": "$Space",
+            "AutoShadeEnd": "$AutoShadeEnd",
+            "AutMode": "$AutMode",
+            "AutoShadeTime": "$AutoShadeTime",
+            "SRoff": "$SRoff",
+            "SSoff": "$SSoff",
+            "SO": "$SO"
+          }
+        }
+      },
+      "wires": [
+        { "from": "in.up", "to": "buttons.in.up" },
+        { "from": "in.down", "to": "buttons.in.down" },
+        { "from": "buttons.out.stepUp", "to": "blind.in.InputTriggerUp" },
+        { "from": "buttons.out.stepDown", "to": "blind.in.InputTriggerDown" },
+        { "from": "buttons.out.fullyUp", "to": "blind.in.EndUp" },
+        { "from": "buttons.out.fullyDown", "to": "blind.in.EndDown" },
+        { "from": "buttons.out.horizontalShade", "to": "blind.in.Shade" },
+        { "from": "buttons.out.automaticMode", "to": "blind.in.AutoShade" },
+        { "from": "buttons.out.automaticMode", "to": "blind.in.ReactAutoShade" },
+        { "from": "blind.out.OutputUp", "to": "out.motorUp" },
+        { "from": "blind.out.OutputDown", "to": "out.motorDown" }
+      ],
+      "layout": {
+        "in": { "x": 0, "y": 120 },
+        "buttons": { "x": 250, "y": 50 },
+        "blind": { "x": 640, "y": 0 },
+        "out": { "x": 1130, "y": 0 }
+      }
+    },
+    "ShadeAuto": {
+      "category": "Shading",
+      "inputs": {
+        "enable": "Boolean",
+        "reset": "Boolean"
+      },
+      "outputs": {
+        "autoRequest": "Boolean",
+        "reactivate": "Boolean"
+      },
+      "parameters": {
+        "delay": {
+          "type": "Duration",
+          "default": 1
+        },
+        "activeTime": {
+          "type": "Duration",
+          "default": 10
+        }
+      },
+      "nodes": {
+        "autoLatch": {
+          "native": "RSFlipFlop",
+          "args": {}
+        },
+        "reactivation": {
+          "native": "OnPulseDelay",
+          "args": {
+            "Delay": "$delay",
+            "Time": "$activeTime"
+          }
+        }
+      },
+      "wires": [
+        { "from": "in.enable", "to": "autoLatch.in.InputS" },
+        { "from": "in.reset", "to": "autoLatch.in.InputR" },
+        { "from": "in.enable", "to": "reactivation.in.InputTrigger[0]" },
+        { "from": "autoLatch.out.Q", "to": "out.autoRequest" },
+        { "from": "reactivation.out.Q", "to": "out.reactivate" }
+      ],
+      "layout": {
+        "in": { "x": 0, "y": 110 },
+        "autoLatch": { "x": 330, "y": 0 },
+        "reactivation": { "x": 330, "y": 208 },
+        "out": { "x": 720, "y": 110 }
+      }
+    },
+    "ShadeWake": {
+      "category": "Shading",
+      "inputs": {
+        "wake": "Boolean",
+        "reset": "Boolean",
+        "permitted": "Boolean"
+      },
+      "outputs": {
+        "pulse": "Boolean"
+      },
+      "parameters": {
+        "width": {
+          "type": "Duration",
+          "default": 0.5
+        },
+        "remember": {
+          "type": "Boolean",
+          "default": true
+        }
+      },
+      "nodes": {
+        "request": {
+          "native": "RSFlipFlop",
+          "adopt": {
+            "wired": true
+          },
+          "args": {
+            "Remanence": "$remember"
+          }
+        },
+        "allowed": {
+          "native": "And",
+          "adopt": {
+            "wired": true
+          },
+          "args": {}
+        },
+        "start": {
+          "native": "Monoflop",
+          "adopt": {
+            "wired": true
+          },
+          "args": {
+            "Time": "$width"
+          }
+        }
+      },
+      "wires": [
+        { "from": "in.wake", "to": "request.in.InputS" },
+        { "from": "in.reset", "to": "request.in.InputR" },
+        { "from": "request.out.Q", "to": "allowed.in.I1" },
+        { "from": "in.permitted", "to": "allowed.in.I2" },
+        { "from": "allowed.out.Q", "to": "start.in.InputTrigger" },
+        { "from": "start.out.Q", "to": "out.pulse" }
+      ],
+      "layout": {
+        "in": { "x": 0, "y": 0 },
+        "request": {
+          "x": 248,
+          "y": -87
+        },
+        "allowed": { "x": 557, "y": 29 },
+        "start": { "x": 866, "y": 29 },
+        "out": { "x": 1190, "y": 29 }
+      }
+    }
+  },
+  "instances": []
+}

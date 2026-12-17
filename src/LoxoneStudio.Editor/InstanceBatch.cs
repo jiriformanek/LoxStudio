@@ -165,7 +165,7 @@ internal sealed class InstanceBatch
         try
         {
             var value = BlueprintDocument.Value(row.Values.GetValueOrDefault(key, ""), parameter.Type);
-            if (value.ValueKind == JsonValueKind.Undefined && parameter.Default.ValueKind == JsonValueKind.Undefined)
+            if (value.ValueKind == JsonValueKind.Undefined && parameter.Required)
                 return "Required";
         }
         catch (InvalidDataException ex) { return ex.Message; }

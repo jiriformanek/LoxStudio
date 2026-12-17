@@ -16,7 +16,7 @@ public partial class MainWindow
         var source = CheckedSource();
         var library = SubgraphProgram.Parse(doc.Program.ToJson());
         foreach (var fileName in new[] { "lighting.json", "shading.json", "stored-switch.json" })
-            foreach (var (name, graph) in SubgraphProgram.Load(Path.Combine(AppContext.BaseDirectory, fileName)).Functions)
+            foreach (var (name, graph) in LoadTemplate(fileName).Functions)
                 library.Functions.TryAdd(name, graph);
         var dialog = new StudioDialog(this, "Reconstruct project",
             "Find reusable logic in Config. This opens a new, unsaved Blueprint. Unmatched logic stays in the original project.", 960, 730);
@@ -111,7 +111,7 @@ public partial class MainWindow
             list.Children.Clear();
             foreach (var item in items)
             {
-                var fields = new[] { item.Type, item.Mode }.Concat(item.Inputs).Concat(item.Outputs).Concat(item.OtherConnectors);
+                var fields = new[] { BlockNames.Search(item.Type), item.Mode }.Concat(item.Inputs).Concat(item.Outputs).Concat(item.OtherConnectors);
                 if (!fields.Any(k => k.Contains(search.Text.Trim(), StringComparison.OrdinalIgnoreCase))) continue;
                 var panel = new StackPanel { Margin = new(12, 8, 12, 8) };
                 list.Children.Add(new Border { Background = Ink("202937"), Margin = new(0, 0, 0, 6), Child = panel });
@@ -125,7 +125,7 @@ public partial class MainWindow
                     });
                     DockPanel.SetDock(button, Dock.Right);
                 }
-                heading.Children.Add(Text($"{item.Type}     ·     {item.Mode}     ·     {item.Count} on pages", Mint, 16));
+                heading.Children.Add(Text($"{BlockNames.Display(item.Type)}     ·     {item.Mode}     ·     {item.Count} on pages", Mint, 16));
                 panel.Children.Add(heading);
                 if (item.Inputs.Length != 0) panel.Children.Add(Text("Inputs    " + string.Join("   ", item.Inputs), "BCD5F5", 13));
                 if (item.Outputs.Length != 0) panel.Children.Add(Text("Outputs    " + string.Join("   ", item.Outputs), "D6C1FD", 13));

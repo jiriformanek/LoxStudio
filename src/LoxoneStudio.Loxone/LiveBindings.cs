@@ -9,6 +9,14 @@ internal sealed class LiveBindings
     private readonly Dictionary<string, Guid> manual = [];
     internal string? Warning { get; }
 
+    internal LiveBindings(IEnumerable<(string From, string To)> wires, Dictionary<string, Guid> states)
+    {
+        // Never propagate an arbitrary driver onto a multi-source input.
+        drivers = wires.GroupBy(w => w.To).Where(g => g.Count() == 1 && !states.ContainsKey(g.Key))
+            .ToDictionary(g => g.Key, g => g.Single().From);
+        automatic = states;
+    }
+
     internal LiveBindings(NativeProject project, SubgraphProgram program, PageGraph expanded, ISet<Guid> published)
     {
         var instance = expanded.Instance;
@@ -53,6 +61,12 @@ internal sealed class LiveBindings
     {
         string key = Source(pin);
         return manual.TryGetValue(key, out var id) || automatic.TryGetValue(key, out id) ? id : null;
+    }
+
+    internal void RestoreLinks(LiveBindings previous, Func<string, bool> exists)
+    {
+        foreach (var (pin, id) in previous.manual)
+            if (exists(pin) && Source(pin) == pin) manual[pin] = id;
     }
 
     internal bool IsManual(string pin) => manual.ContainsKey(Source(pin));

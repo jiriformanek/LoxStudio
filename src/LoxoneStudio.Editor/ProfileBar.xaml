@@ -9,7 +9,7 @@
       <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
         <Grid>
-          <ComboBox x:Name="Saved" DisplayMemberPath="Name" SelectionChanged="Selected"
+          <ComboBox x:Name="Saved" DisplayMemberPath="Label" SelectionChanged="Selected"
               VerticalContentAlignment="Center" AutomationProperties.Name="Saved profiles"/>
           <TextBlock Text="Saved profiles" IsHitTestVisible="False" VerticalAlignment="Center" Foreground="#333D47" Margin="9,0,26,0">
             <TextBlock.Style>
@@ -42,15 +42,20 @@
         </Grid>
       </Grid>
     </DockPanel>
-    <WrapPanel Margin="0,9,0,0">
+    <DockPanel Margin="0,7,0,0">
+      <Button x:Name="SavePassword" Content="Save password" DockPanel.Dock="Right" Padding="10,4"
+          Background="#28333F" IsEnabled="{Binding IsEnabled, ElementName=Remember}"
+          ToolTip="Save this shared profile in Windows Credential Manager without connecting. Available for FTP and Live."/>
+      <WrapPanel VerticalAlignment="Center">
       <CheckBox x:Name="Remember" Content="Remember connection" Foreground="#D7DFEB" Margin="0,0,20,0"
-          ToolTip="Save this profile and password in Windows Credential Manager after a successful connection."
+          ToolTip="Save the password in Windows Credential Manager after verifying the project, even if the Live stream fails."
           Click="RememberClick"/>
       <CheckBox x:Name="Automatic" Content="Connect on open" Foreground="#D7DFEB"
           IsEnabled="{Binding IsChecked, ElementName=Remember}"
-          ToolTip="On opening this dialog, connect once to the last saved matching profile. Never uploads."/>
-    </WrapPanel>
+          ToolTip="Automatically read over unencrypted FTP when opening Miniserver, or start monitoring when opening Live. Never uploads."/>
+      </WrapPanel>
+    </DockPanel>
     <TextBlock x:Name="Hint" Margin="0,5,0,0" Foreground="#9BAAC0" TextWrapping="Wrap" FontSize="12"
-        AutomationProperties.LiveSetting="Polite" Text="Passwords are saved only if you choose Remember connection."/>
+        AutomationProperties.LiveSetting="Polite" Text="Save password stores a shared FTP and Live login in Windows Credential Manager."/>
   </StackPanel>
 </UserControl>

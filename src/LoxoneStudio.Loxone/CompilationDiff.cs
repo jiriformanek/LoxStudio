@@ -43,6 +43,13 @@ public sealed partial class NativeProject
             }
             string? Reference(XElement? node) => (string?)node?.Attribute("Ref") is string target
                 ? ObjectName(target) : null;
+            if (obj.Type == "CentralShade")
+            {
+                string Members(XElement? node) => string.Join(", ",
+                    ((string?)node?.Attribute("rec") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)
+                        .Select(id => right.ContainsKey(id) || left.ContainsKey(id) ? ObjectName(id) : id));
+                Add("Assigned blinds", Members(a), Members(b));
+            }
             if (obj.Type is "InputRef" or "OutputRef") Add("Hardware binding", Reference(a), Reference(b));
 
             static Dictionary<string, XElement> Pins(XElement? node) =>

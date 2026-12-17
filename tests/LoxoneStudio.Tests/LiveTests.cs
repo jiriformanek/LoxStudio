@@ -12,23 +12,53 @@ namespace LoxoneStudio.Tests;
 
 public class LiveTests
 {
-    private const string Serial = "504F94112233";
+    private const string Serial = "504F94A12233";
     private const string Uuid = "12345678-9abc-def0-1122334455667788";
     private static readonly Guid Id = new("12345678-9abc-def0-1122-334455667788");
     private static readonly byte[] Structure = """
-        {"msInfo":{"serialNr":"504f94112233"},"rooms":{"r":{"name":"Study"}},
-         "controls":{"c":{"room":"r","name":"Desk","states":{"active":"12345678-9abc-def0-1122334455667788"},
+        {"msInfo":{"serialNr":"504f94a12233"},"rooms":{"r":{"name":"Study"}},
+         "controls":{"c":{"room":"r","name":"Desk","uuidAction":"11112222-3333-4444-5555666677778888","states":{"active":"12345678-9abc-def0-1122334455667788"},
            "subControls":{"s":{"name":"Lamp","states":{"levels":["11111111-2222-3333-4444555566667777"]}}}}}}
         """u8.ToArray();
 
     [Fact]
     public void CatalogChecksSerialAndIncludesSubcontrols()
     {
-        Assert.Throws<InvalidDataException>(() => LiveStates.Catalog(Structure, "AAAAAAAAAAAA"));
+        var mismatch = Assert.Throws<InvalidDataException>(() => LiveStates.Catalog(Structure, "AAAAAAAAAAAA"));
+        Assert.Contains("AAAAAAAAAAAA", mismatch.Message);
+        Assert.Contains(Serial, mismatch.Message);
         var states = LiveStates.Catalog(Structure, Serial);
         Assert.Equal(2, states.Length);
         Assert.Equal(Uuid, states.Single(s => s.Name == "Study / Desk · active").Uuid);
+        Assert.Equal(new Guid("11112222-3333-4444-5555-666677778888"), states.Single(s => s.Id == Id).Control);
         Assert.Contains(states, s => s.Name == "Study / Desk / Lamp · levels[0]");
+    }
+
+    [Fact]
+    public void LiveAcceptsEquivalentSerialFormattingAndChecksWrappedStructures()
+    {
+        var json = Encoding.UTF8.GetString(Structure).Replace("504f94a12233", " 50:4f:94:a1:22:33 ");
+        var wrapped = Encoding.UTF8.GetBytes("\uFEFF{\"LL\":{\"Code\":\"200\",\"value\":" + json + "}}");
+        Assert.Equal(2, LiveStates.Catalog(wrapped, Serial).Length);
+        Assert.Throws<InvalidDataException>(() => LiveStates.Catalog(wrapped, Gen1Serial));
+    }
+
+    [Theory]
+    [InlineData("""{"LL":{"code":"403","value":"private response"}}""", "code 403")]
+    [InlineData("""{"LL":{"Code":404}}""", "code 404")]
+    [InlineData("""{"LL":{"Code":200,"value":"ok"}}""", "acknowledgement")]
+    [InlineData("""{"controls":{}}""", "missing msInfo.serialNr")]
+    [InlineData("""{"msInfo":{"serialNr":null},"controls":{}}""", "invalid msInfo.serialNr")]
+    [InlineData("""{"msInfo":{"serialNr":"000000000000"},"controls":{}}""", "invalid msInfo.serialNr")]
+    [InlineData("""{"msInfo":{"serialNr":"504F94A12233private response"},"controls":{}}""", "invalid msInfo.serialNr")]
+    [InlineData("""{"msInfo":{"serialNr":"504F94A12233"}}""", "no controls")]
+    [InlineData("private response", "valid JSON")]
+    public void StructureFailuresAreDistinctFromARealSerialMismatch(string data, string reason)
+    {
+        var failure = Assert.Throws<InvalidDataException>(() => LiveStates.Catalog(Encoding.UTF8.GetBytes(data), Serial));
+        Assert.Contains(reason, failure.Message);
+        Assert.DoesNotContain("private response", failure.Message);
+        Assert.DoesNotContain("Miniserver reports", failure.Message);
     }
 
     [Fact]
@@ -84,8 +114,88 @@ public class LiveTests
         Assert.Equal(Id, map.State("timer.in.InputTrigger"));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
+    public async Task RejectsUnknownAndChangedCertificatesBeforeLogin(string pin)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var issued = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+        using var cert = X509CertificateLoader.LoadPkcs12(issued.Export(X509ContentType.Pfx), null);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var client = LiveConnection.Run("127.0.0.1", port, pin, "tester", "private", "", Serial,
+            _ => Assert.Fail("Unexpected catalog"), _ => Assert.Fail("Unexpected reading"), ct);
+        using var peer = await listener.AcceptTcpClientAsync(ct);
+        using var tls = new SslStream(peer.GetStream());
+        try { await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = cert }, ct); }
+        catch (Exception ex) when (ex is IOException or System.Security.Authentication.AuthenticationException) { }
+        var error = await Assert.ThrowsAsync<LiveCertificateException>(() => client);
+        Assert.Equal(cert.GetCertHashString(HashAlgorithmName.SHA256), error.Fingerprint);
+        Assert.DoesNotContain("private", error.Message);
+        if (pin != "") Assert.Contains("changed", error.Message);
+    }
+
     [Fact]
-    public async Task SecureLoopbackSignInSubscriptionAndUpdates()
+    public void UsesProjectSerialForLocalTlsAndPreservesCustomHostNames()
+    {
+        Assert.Equal("192-168-0-77.504f94a12233.dyndns.loxonecloud.com", LiveConnection.TlsName("192.168.0.77", Serial));
+        Assert.Equal("studio.test", LiveConnection.TlsName("studio.test", Serial));
+        Assert.Throws<InvalidDataException>(() => LiveConnection.TlsName("127.0.0.1", "invalid"));
+    }
+
+    private const string Gen1Serial = "504F94112233";
+
+    private static async Task ServePublicKey(TcpListener listener, RSA key, CancellationToken ct, bool inline = false)
+    {
+        using var peer = await listener.AcceptTcpClientAsync(ct);
+        using var stream = peer.GetStream();
+        using var reader = new StreamReader(stream);
+        Assert.Equal("GET /jdev/sys/getPublicKey HTTP/1.1", await reader.ReadLineAsync(ct));
+        while (await reader.ReadLineAsync(ct) is { Length: > 0 } line)
+            Assert.DoesNotContain("Authorization", line);
+        string pem = key.ExportSubjectPublicKeyInfoPem().Replace("PUBLIC KEY", "CERTIFICATE");
+        if (inline) pem = pem.ReplaceLineEndings("");
+        byte[] body = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { LL = new { Code = 200, value = pem } });
+        await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nConnection: close\r\n" +
+            $"Content-Length: {body.Length}\r\n\r\n"), ct);
+        await stream.WriteAsync(body, ct);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("AAAAAAAABBBBBBBBCCCCCCCCDDDDDDDDEEEEEEEEFFFFFFFF0000000011111111")]
+    public async Task Gen1ChecksKeyBeforeWebSocketOrCredentials(string pin)
+    {
+        Assert.True(Gen1Commands.IsGen1("504f941abcde"));
+        Assert.True(Gen1Commands.IsGen1("EEE000ABCDEF"));
+        Assert.False(Gen1Commands.IsGen1(Serial));
+        Assert.False(Gen1Commands.IsGen1(null));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var key = RSA.Create(2048);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var client = LiveConnection.Run("127.0.0.1", port, pin, "tester", "private", "", Gen1Serial,
+            _ => Assert.Fail(), _ => Assert.Fail(), timeout.Token);
+        await ServePublicKey(listener, key, timeout.Token);
+        var rejected = await Assert.ThrowsAsync<LiveCertificateException>(() => client);
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(key.ExportSubjectPublicKeyInfo())), rejected.Fingerprint);
+        Assert.False(listener.Pending());
+        if (pin != "") Assert.Contains("changed", rejected.Message);
+    }
+
+    [Theory]
+    [InlineData(true, false, 0, true)]
+    [InlineData(true, false, 1, true)]
+    [InlineData(true, false, 1, false)]
+    [InlineData(false, false, 0, true)]
+    [InlineData(true, true, 0, true)]
+    public async Task LoopbackSignInSubscriptionAndUpdates(bool gen1, bool shortBinary, int fileKind, bool textFrame)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var ct = timeout.Token;
@@ -99,14 +209,25 @@ public class LiveTests
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var received = new List<double?>();
         LiveState[]? catalog = null;
-        var client = LiveConnection.Run("127.0.0.1", port, cert.GetCertHashString(HashAlgorithmName.SHA256),
-            "test user", "private", "123456", Serial, states => catalog = states,
-            values => { Assert.Single(values); received.Add(values[Id].Number); }, ct);
+        int verified = 0;
+        string pin = gen1 ? Convert.ToHexString(SHA256.HashData(key.ExportSubjectPublicKeyInfo())) :
+            cert.GetCertHashString(HashAlgorithmName.SHA256);
+        var client = LiveConnection.Run("127.0.0.1", port, pin,
+            "test user", "private", "123456", gen1 ? Gen1Serial : Serial, states => catalog = states,
+            values => { Assert.Single(values); received.Add(values[Id].Number); }, ct,
+            projectVerified: () => Interlocked.Increment(ref verified));
 
+        if (gen1) await ServePublicKey(listener, key, ct, inline: true);
         using var peer = await listener.AcceptTcpClientAsync(ct);
-        using var tls = new SslStream(peer.GetStream());
-        await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = cert }, ct);
-        using var reader = new StreamReader(tls);
+        using var tls = gen1 ? null : new SslStream(peer.GetStream());
+        string expectedName = gen1 ? "127.0.0.1" : "127-0-0-1.504f94a12233.dyndns.loxonecloud.com";
+        if (tls != null)
+        {
+            await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = cert }, ct);
+            Assert.Equal(expectedName, tls.TargetHostName);
+        }
+        Stream transport = gen1 ? peer.GetStream() : tls!;
+        using var reader = new StreamReader(transport);
         Assert.Equal("GET /ws/rfc6455 HTTP/1.1", await reader.ReadLineAsync(ct));
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         while (await reader.ReadLineAsync(ct) is { Length: > 0 } line)
@@ -115,12 +236,13 @@ public class LiveTests
             headers[fields[0]] = fields[1].Trim();
         }
         Assert.Equal("remotecontrol", headers["Sec-WebSocket-Protocol"]);
+        Assert.Equal($"{expectedName}:{port}", headers["Host"]);
         var accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(
             headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
-        await tls.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 101 Switching Protocols\r\n" +
+        await transport.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 101 Switching Protocols\r\n" +
             "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: remotecontrol\r\n" +
             $"Sec-WebSocket-Accept: {accept}\r\n\r\n"), ct);
-        using var socket = WebSocket.CreateFromStream(tls, true, "remotecontrol", Timeout.InfiniteTimeSpan);
+        using var socket = WebSocket.CreateFromStream(transport, true, "remotecontrol", Timeout.InfiniteTimeSpan);
         async Task<string> Read()
         {
             var buffer = new byte[1024];
@@ -128,32 +250,84 @@ public class LiveTests
             Assert.True(part.EndOfMessage);
             return Encoding.UTF8.GetString(buffer, 0, part.Count);
         }
-        async Task Send(int kind, byte[] bytes)
+        async Task Send(int kind, byte[] bytes, int? announced = null, bool estimate = false, bool emptyEnd = false,
+            bool asText = false)
         {
             byte[] header = [3, (byte)kind, 0, 0, 0, 0, 0, 0];
-            BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(4), bytes.Length);
+            if (estimate) header[2] = 0x80;
+            BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(4), announced ?? bytes.Length);
             await socket.SendAsync(header, WebSocketMessageType.Binary, true, ct);
-            var type = kind == 0 ? WebSocketMessageType.Text : WebSocketMessageType.Binary;
+            var type = kind == 0 || asText ? WebSocketMessageType.Text : WebSocketMessageType.Binary;
             await socket.SendAsync(bytes.AsMemory(0, 3), type, false, ct);
-            await socket.SendAsync(bytes.AsMemory(3), type, true, ct);
+            await socket.SendAsync(bytes.AsMemory(3), type, !emptyEnd, ct);
+            if (emptyEnd) await socket.SendAsync(ReadOnlyMemory<byte>.Empty, type, true, ct);
         }
-        Assert.Equal("jdev/sys/getkey2/test%20user", await Read());
-        await Send(0, """{"LL":{"Code":200,"value":{"key":"0a0b","salt":"salt","hashAlg":"SHA256"}}}"""u8.ToArray());
-        var signIn = await Read();
+        using var aes = Aes.Create();
+        if (gen1)
+        {
+            var exchange = await Read();
+            const string prefix = "jdev/sys/keyexchange/";
+            Assert.StartsWith(prefix, exchange);
+            string secret = Encoding.ASCII.GetString(key.Decrypt(Convert.FromBase64String(exchange[prefix.Length..]), RSAEncryptionPadding.Pkcs1));
+            aes.Key = Convert.FromHexString(secret.Split(':')[0]);
+            aes.IV = Convert.FromHexString(secret.Split(':')[1]);
+            Assert.Equal(256, aes.KeySize);
+            await Send(0, """{"LL":{"Code":200,"value":"ok"}}"""u8.ToArray());
+        }
+        string? salt = null;
+        async Task<string> ReadLogin()
+        {
+            string cmd = await Read();
+            if (!gen1) return cmd;
+            const string prefix = "jdev/sys/fenc/";
+            Assert.StartsWith(prefix, cmd);
+            byte[] cipher = Convert.FromBase64String(Uri.UnescapeDataString(cmd[prefix.Length..]));
+            string plain = Encoding.UTF8.GetString(aes.DecryptCbc(cipher, aes.IV, PaddingMode.None)).TrimEnd('\0');
+            var fields = plain.Split('/', salt == null ? 3 : 4);
+            Assert.Equal(salt == null ? "salt" : "nextSalt", fields[0]);
+            if (salt != null) Assert.Equal(salt, fields[1]);
+            Assert.NotEqual(salt, fields[^2]);
+            salt = fields[^2];
+            return fields[^1];
+        }
+        Task Respond(byte[] json) => Send(0, gen1 ? Encoding.ASCII.GetBytes(Convert.ToBase64String(
+            aes.EncryptCbc(json, aes.IV, PaddingMode.Zeros))) : json);
+        Assert.Equal("jdev/sys/getkey2/test%20user", await ReadLogin());
+        await Respond("""{"LL":{"Code":200,"value":{"key":"0a0b","salt":"salt","hashAlg":"SHA256"}}}"""u8.ToArray());
+        var signIn = await ReadLogin();
         var pw = Convert.ToHexString(SHA256.HashData("private:salt"u8));
         string Hash(string value) => Convert.ToHexStringLower(HMACSHA256.HashData(new byte[] { 10, 11 }, Encoding.UTF8.GetBytes(value)));
         Assert.StartsWith($"jdev/sys/getjwt/{Hash("test user:" + pw)}/test%20user/2/", signIn);
         Assert.EndsWith("/LoxoneStudio?otp=" + Hash("123456"), signIn);
-        await Send(0, """{"LL":{"code":"200","value":{"token":"session"}}}"""u8.ToArray());
+        await Respond("""{"LL":{"code":"200","value":{"token":"session"}}}"""u8.ToArray());
         Assert.Equal("data/LoxAPP3.json", await Read());
-        await socket.SendAsync(new byte[] { 3, 0, 1, 0, 255, 0, 0, 0 }, WebSocketMessageType.Binary, true, ct);
-        await Send(0, Structure);
+        Assert.Equal(0, Volatile.Read(ref verified));
+        // A 303199-byte file estimate precedes the exact header. The latter
+        // can switch the type to text, and is not an eight-byte file payload.
+        await socket.SendAsync(new byte[] { 3, 1, 0x80, 0, 0x5F, 0xA0, 4, 0 }, WebSocketMessageType.Binary, true, ct);
+        if (gen1)
+        {
+            var json = Encoding.UTF8.GetString(Structure).Replace("504f94a12233", Gen1Serial)
+                .Replace("Study", "Přízemí").PadRight(80000);
+            await Send(fileKind, Encoding.UTF8.GetBytes(json), announced: textFrame ? json.Length : null, asText: textFrame);
+        }
+        else await Send(0, Structure, announced: Structure.Length + 1);
         Assert.Equal("jdev/sps/enablebinstatusupdate", await Read());
-        await Send(0, """{"LL":{"code":"200"}}"""u8.ToArray());
+        Assert.Equal(1, Volatile.Read(ref verified));
+        if (shortBinary)
+        {
+            await Send(2, new byte[24], announced: 48);
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() => client);
+            Assert.Contains("expected 48 bytes and received 24", error.Message);
+            Assert.Null(catalog);
+            Assert.Empty(received);
+            return;
+        }
+        await Send(0, """{"LL":{"code":"200"}}"""u8.ToArray(), emptyEnd: true);
         var packet = new byte[48];
         Convert.FromHexString("78563412BC9AF0DE1122334455667788").CopyTo(packet, 0);
         BinaryPrimitives.WriteDoubleLittleEndian(packet.AsSpan(16), 1.25);
-        await Send(2, packet);
+        await Send(2, packet, estimate: gen1, emptyEnd: true);
         await socket.SendAsync(new byte[] { 3, 6, 0, 0, 0, 0, 0, 0 }, WebSocketMessageType.Binary, true, ct);
         await Send(2, packet[..16].Concat(new byte[8]).ToArray());
         await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", ct);

@@ -151,6 +151,7 @@ try
             {
                 Pages = compiled.Pages.Select(p => p.Instance.Page).Distinct(), Instances = compiled.Pages.Count,
                 Blocks = compiled.Pages.Sum(p => p.Blocks.Count), Wires = compiled.Pages.Sum(p => p.Wires.Count),
+                compiled.OmittedBlocks,
                 Connections = compiled.Project.Index.Connections.Count,
                 Problems = compiled.Project.Index.Problems.Count
             });

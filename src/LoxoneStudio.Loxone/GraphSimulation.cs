@@ -202,15 +202,36 @@ public sealed class GraphSimulation
                                 if (On("Reset")) m.Start = m.End = null;
                                 Bit("Q", Time >= m.Start && Time < m.End);
                                 break;
-                            case "MultiClick":
                             case "LongClick":
+                                // Simulate the short/held distinction used by the shade buttons.
+                                // A short release emits Q1. Crossing Max emits one held
+                                // pulse on Q2, without a second click on release.
+                                bool pressed = On("InputTrigger");
+                                bool released = m.Last && !pressed;
+                                if (Rising(pressed))
+                                {
+                                    m.Count = 2;
+                                    m.Start = Time + Setting("Max");
+                                    m.End = m.Start + Setting("Time");
+                                }
+                                if (released && Time < m.Start)
+                                {
+                                    m.Count = 1;
+                                    m.Start = Time;
+                                    m.End = Time + Setting("Time");
+                                }
+                                if (On("Reset")) m.Start = m.End = null;
+                                Bit("Q1", m.Count == 1 && Time >= m.Start && Time < m.End);
+                                Bit("Q2", m.Count == 2 && Time >= m.Start && Time < m.End);
+                                break;
+                            case "MultiClick":
                                 if (Rising(On("InputTrigger")))
                                 {
                                     m.Count = m.Start > Time ? Math.Min(m.Count + 1, 4) : 1;
                                     m.Start = Time + Setting("Max");
                                     m.End = m.Start + Setting("Time");
                                 }
-                                if (On("Reset") || type == "LongClick" && !m.Last && Time < m.Start) m.Start = m.End = null;
+                                if (On("Reset")) m.Start = m.End = null;
                                 for (int index = 1; index <= 4; index++)
                                     Bit("Q" + index, m.Count == index && Time >= m.Start && Time < m.End);
                                 break;

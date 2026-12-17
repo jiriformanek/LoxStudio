@@ -35,10 +35,19 @@ public class PickerTests
         var source = NativeProject.Parse("""
             <ControlList Version="285"><C Type="Document" U="root">
               <C Type="LoxLIVE" Serial="504F94112233" U="test"/>
+              <C Type="Page" U="p" Title="Study">
+                <C Type="Sensor" U="button"><Co K="Q" U="12345678-9abc-def0-1122334455667788"/></C>
+                <C Type="Logic" U="11112222-3333-4444-5555666677778888"><Co K="I" U="target" Nc="1"><In Input="12345678-9abc-def0-1122334455667788"/></Co></C>
+              </C>
+              <C Type="Page" U="q" Title="Office"/>
             </C></ControlList>
             """u8);
-        var program = SubgraphProgram.Load(Path.Combine(AppContext.BaseDirectory, "lighting.json"));
-        var window = new LiveWindow(null, source, program, 0, "test.local", "443", "viewer");
+        var window = new MainWindow();
+        window.SetSource(source, "Study.Loxone");
+        window.Server.Profiles.ProfileName.Text = "Study";
+        window.Server.Host.Text = "studio.test";
+        var bar = window.ConnectionBar;
+        var panel = window.Monitor;
         var grid = (Grid)window.Content;
         window.Content = null;
         var root = new Border { Background = window.Background, Child = grid, UseLayoutRounding = true };
@@ -55,30 +64,86 @@ public class PickerTests
         var id = Guid.NewGuid();
         var motion = Guid.NewGuid();
         var lamp = Guid.NewGuid();
-        window.Connect.Content = "Disconnect";
-        window.Profiles.ProfileName.Text = "Study";
-        window.Profiles.IsEnabled = window.Login.IsEnabled = false;
-        window.ShowCatalog([new(id, "Study / Wall switch · active"), new(motion, "Study / Motion · active"),
+        Guid sensor = new("12345678-9abc-def0-1122-334455667788");
+        window.BeginLive([new(sensor, "Study / Button"),
+            new(id, "Study / Lamp · active", new Guid("11112222-3333-4444-5555-666677778888"), "active")]);
+        Assert.Equal(Visibility.Visible, panel.Visibility);
+        Assert.Equal("Connected", bar.ConnectionState.Text);
+        Assert.True(bar.Settings.IsEnabled);
+        Assert.Equal("Study", bar.ServerName.Text);
+        Assert.Equal("STOP", bar.LiveLabel.Text);
+        Assert.False(bar.Upload.IsEnabled);
+        Assert.True(window.Tools.IsEnabled && window.GraphBar.IsEnabled && window.AddPageBlock.IsEnabled);
+        Assert.True(window.FunctionsTab.IsEnabled && window.Actions.IsEnabled && bar.Validate.IsEnabled);
+        Assert.Equal(Visibility.Visible, window.DetailsPane.Visibility);
+        Assert.Equal(3, window.RightDock.Children.Count);
+        Assert.NotNull(window.NativeSurface.MonitorPin);
+        panel.ApplyReadings(new() { [sensor] = new(12), [id] = new(1) });
+        Assert.Equal("active 1", Assert.Single(window.NativeSurface.BlockReadings).Value);
+        Assert.All(window.NativeSurface.Readings.Values, reading => Assert.Equal(12, reading.Number));
+        Assert.Equal(2, window.NativeSurface.Readings.Count);
+        var link = Assert.Single(window.Scene!.Wires);
+        window.SelectEdge(link);
+        window.DeleteEdge();
+        Assert.Empty(window.Scene.Wires);
+        Assert.Single(window.NativeSurface.Readings);
+        window.History(false);
+        Assert.Single(window.Scene.Wires);
+        Assert.Equal(2, window.NativeSurface.Readings.Count);
+        window.DockTo(window.LivePane, Dock.Left);
+        Assert.Single(window.RightDock.Children);
+        Assert.Equal(3, window.LeftDock.Children.Count);
+        window.ResetDocks();
+        window.OpenPage(window.Pages[1]);
+        Assert.Empty(window.NativeSurface.BlockReadings);
+        Assert.Empty(window.NativeSurface.Readings);
+        window.ShowNative(window.Pages[0]);
+        Assert.Equal(2, window.NativeSurface.Readings.Count);
+        window.EndLive("Live stopped.");
+        Assert.Null(window.NativeSurface.MonitorPin);
+        Assert.Empty(window.NativeSurface.Readings);
+        Assert.Equal(Visibility.Collapsed, panel.Visibility);
+        Assert.Equal("LIVE", bar.LiveLabel.Text);
+        Assert.True(bar.Download.IsEnabled && bar.Upload.IsEnabled && bar.Validate.IsEnabled);
+        bar.Present("Study", true, false, "studio.test");
+        Assert.Equal("Ready", bar.ConnectionState.Text);
+        Layout();
+        if (Environment.GetEnvironmentVariable("LOXONESTUDIO_PANEL_PREVIEW") is { Length: > 0 } panelFile)
+        {
+            var bitmap = new RenderTargetBitmap((int)bar.ActualWidth, (int)bar.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            var visual = new DrawingVisual();
+            using (var context = visual.RenderOpen())
+                context.DrawRectangle(new VisualBrush(bar), null, new Rect(bar.RenderSize));
+            bitmap.Render(visual);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var output = File.Create(panelFile);
+            encoder.Save(output);
+        }
+        bar.Notify("A test message", true);
+        Assert.Equal(Visibility.Visible, bar.Unread.Visibility);
+        window.LoadFile(Path.Combine(AppContext.BaseDirectory, "lighting.json"));
+        window.BeginLive([new(id, "Study / Wall switch · active"), new(motion, "Study / Motion · active"),
             new(lamp, "Study / Ceiling light · active"), new(Guid.NewGuid(), "Hall / Presence · active")]);
         void Click(Button b)
         {
             Assert.True(b.IsEnabled);
             b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
-        window.Search.Text = "Study";
-        Assert.Equal(3, window.States.Items.Count);
-        window.States.SelectedIndex = 0;
-        Click(window.Add);
+        panel.Search.Text = "Study";
+        Assert.Equal(3, panel.States.Items.Count);
+        panel.States.SelectedIndex = 0;
+        Click(panel.Add);
         window.Surface.MonitorPin!("in.button");
-        Click(window.Link);
-        window.States.SelectedIndex = 1;
+        Click(panel.Link);
+        panel.States.SelectedIndex = 1;
         window.Surface.MonitorPin("in.motion");
-        Click(window.Link);
-        window.States.SelectedIndex = 2;
+        Click(panel.Link);
+        panel.States.SelectedIndex = 2;
         window.Surface.MonitorPin("out.lamp");
-        Click(window.Link);
-        Click(window.Add);
-        window.ApplyReadings(new() { [id] = new(1), [motion] = new(0), [lamp] = new(1) });
+        Click(panel.Link);
+        Click(panel.Add);
+        panel.ApplyReadings(new() { [id] = new(1), [motion] = new(0), [lamp] = new(1) });
         Assert.True(window.Surface.Readings["controller.in.I1"].Active);
         Assert.True(window.Surface.Readings["start.in.InputTrigger[0]"].Active);
         Assert.Equal("0", window.Surface.Readings["in.motion"].Display);
@@ -90,8 +155,8 @@ public class PickerTests
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
                 foreach (string text in Labels(VisualTreeHelper.GetChild(node, i))) yield return text;
         }
-        Assert.Contains("Study / Ceiling light · active", Labels(window.Watch));
-        Assert.Contains("1", Labels(window.Watch));
+        Assert.Contains("Study / Ceiling light · active", Labels(panel.Watch));
+        Assert.Contains("1", Labels(panel.Watch));
         if (Environment.GetEnvironmentVariable("LOXONESTUDIO_LIVE_PREVIEW") is { Length: > 0 } file)
         {
             var bitmap = new RenderTargetBitmap(1360, 830, 96, 96, PixelFormats.Pbgra32);
@@ -101,18 +166,25 @@ public class PickerTests
             using var output = File.Create(file);
             encoder.Save(output);
         }
-        window.Room.SelectedIndex = 1;
+        window.Surface.Library(new Point(120, 110));
+        Assert.Equal(Visibility.Visible, window.Library.Visibility);
+        Click(window.LibraryList.Children.OfType<Button>().Single(b => b.Tag as string == "Not"));
+        Assert.Equal(Visibility.Collapsed, window.Library.Visibility);
+        Assert.True(window.Surface.Readings["controller.in.I1"].Active);
+        window.History(false);
+        window.ShowCall(1);
         Assert.Empty(window.Surface.Readings);
-        Assert.Equal(2, window.Watch.Items.Count);
-        window.Room.SelectedIndex = 0;
+        Assert.Equal(2, panel.Watch.Items.Count);
+        window.ShowCall(0);
         window.Surface.MonitorPin("controller.in.I1");
-        Click(window.Unlink);
+        Click(panel.Unlink);
         Assert.False(window.Surface.Readings.ContainsKey("in.button"));
         window.Surface.MonitorPin("out.lamp");
-        window.ClearSession();
+        window.EndLive("Live stopped.");
+        Assert.Null(window.Surface.MonitorPin);
         Assert.Empty(window.Surface.Readings);
-        Assert.Empty(window.Watch.Items);
-        Assert.Empty(window.States.Items);
+        Assert.Empty(panel.Watch.Items);
+        Assert.Empty(panel.States.Items);
         window.Close();
     }
 
@@ -121,12 +193,24 @@ public class PickerTests
         var app = new App();
         app.InitializeComponent();
         RenderLive();
-        var server = new MiniserverDialog(null, null, () => throw new InvalidOperationException(), new([], []));
+        var server = new MiniserverDialog();
         var serverGrid = (Grid)server.Content;
         serverGrid.Measure(new Size(580, 610));
         serverGrid.Arrange(new Rect(0, 0, 580, 610));
         serverGrid.UpdateLayout();
         Assert.Equal("21", server.Port.Text);
+        Assert.Equal("443", server.Https.Text);
+        server.SetGeneration("504F94112233");
+        Assert.Equal("80", server.Gen1Port.Text);
+        Assert.Equal(Visibility.Visible, server.Gen1PortFields.Visibility);
+        Assert.Equal(Visibility.Collapsed, server.TlsPortFields.Visibility);
+        Assert.Contains("Gen 1", server.TransportNotice.Text);
+        server.SetGeneration("504F94A12233");
+        Assert.Equal(Visibility.Collapsed, server.Gen1PortFields.Visibility);
+        Assert.Equal(Visibility.Visible, server.TlsPortFields.Visibility);
+        server.SetGeneration("504F94112233");
+        serverGrid.UpdateLayout();
+        Assert.True(server.Start.IsEnabled);
         Assert.True(server.Read.IsEnabled);
         Assert.False(server.Send.IsEnabled);
         Assert.False(server.LoadCopy.IsEnabled);
@@ -146,7 +230,7 @@ public class PickerTests
         server.Host.Text = "localhost";
         server.Password.Password = "test";
         Assert.False(server.Send.IsEnabled);
-        server.Close();
+        server.Shutdown();
         Assert.Empty(server.Password.Password);
         var project = NativeProject.Parse(Encoding.UTF8.GetBytes("""
             <ControlList Version="285"><C Type="Document" U="root">

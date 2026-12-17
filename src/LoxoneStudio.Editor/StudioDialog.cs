@@ -74,7 +74,10 @@ internal sealed class StudioDialog : Window
         var dialog = new StudioDialog(owner, "Review compilation",
             $"{changes.Count} changes   ·   {changes.Count(c => c.Change == "Add block")} new blocks   ·   " +
             $"{changes.Count(c => c.Change.StartsWith("Disconnect"))} disconnected wires   ·   " +
-            $"{changes.Count(c => c.Change.StartsWith("Connect"))} new wires", 1160, 750);
+            $"{changes.Count(c => c.Change.StartsWith("Connect"))} new wires   ·   " +
+            $"{changes.Count(c => c.Change == "Remove block")} removed blocks", 1160, 750);
+        if (action != null)
+            dialog.Header.Children.Add(Text("To see the new wiring in Loxone Config, close the existing project tab before opening the export.", "FFCA83", 13));
         var search = new TextBox { Margin = new(0, 12, 0, 6), ToolTip = "Filter by page, block, pin or value" };
         dialog.Header.Children.Add(search);
         var rows = new StackPanel();

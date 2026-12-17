@@ -4,6 +4,14 @@ Open [floor.json](../examples/floor.json). **Floor** takes an array of two rooms
 
 ![Two calls share room logic and have separate inputs and outputs](floor.png)
 
+## Edit a shared function
+
+Open a call and select the **Inputs** or **Outputs** card. In **Details**, add a port or select one to edit its name, type and optional tooltip. Apply the edit or return to the page. Hover over the pin or its label to see its help and connections. Clearing the tooltip restores automatic help.
+
+Every call shows the declared ports, including ports you have yet to wire. You can connect a new port on a page first. Complete its internal wiring before export. Instances with hardware bindings still need their channels assigned.
+
+Use **Auto layout** beside **Add node** or press **Ctrl+L**. Wires route around blocks when you release a drag. **Ctrl+Z** undoes a layout change.
+
 ## Reconstruct existing logic
 
 1. Load a native project in format 285. Open a Blueprint containing your reusable functions, or use the bundled defaults.
@@ -84,7 +92,9 @@ Saved tests run after edits. Hover over the count for a summary. Use **Run tests
 | Shortcut | Action |
 | --- | --- |
 | Space | Search the node and function palette. Enter inserts the first match. |
-| Ctrl+click | Select several blocks. Drag a selected group to move it. |
+| Shift+click or Ctrl+click | Toggle a block in the selection. Drag a selected block to move the group. |
+| Left-drag on the background | Select blocks in a rectangle. Hold Shift to extend the selection. |
+| Middle-drag or Alt+left-drag | Pan the canvas. |
 | Ctrl+C, Ctrl+V | Copy and paste selected blocks with their internal wiring in the editor. |
 | Ctrl+G | Add a comment around selected blocks. Click its heading to select the group. |
 | Ctrl+R | Insert a typed reroute on a selected wire. Reroutes disappear during compilation. |

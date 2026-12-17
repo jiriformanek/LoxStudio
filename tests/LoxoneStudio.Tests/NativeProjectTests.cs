@@ -92,7 +92,36 @@ public class NativeProjectTests
     }
 
     [Fact]
-    public void ExportCannotOverwriteAnyFile()
+    public void ConfirmedEditorExportReplacesOnlyTheChosenOutput()
+    {
+        var folder = Directory.CreateTempSubdirectory("LoxoneExport");
+        var source = Path.Combine(folder.FullName, "Source.Loxone");
+        var target = Path.Combine(folder.FullName, "Compiled.Loxone");
+        try
+        {
+            var original = Read(Fixture);
+            original.ExportNew(source);
+            original.ExportCompiled(target, source);
+            var revised = original.RenamePages(new Dictionary<string, string> { ["a"] = "Longer title" });
+            revised.ExportCompiled(target, source);
+            Assert.Equal(revised.ToBytes(), NativeProject.Load(target).ToBytes());
+            original.ExportCompiled(target, source);
+            Assert.Equal(original.ToBytes(), NativeProject.Load(target).ToBytes());
+            Assert.Throws<InvalidDataException>(() => revised.ExportCompiled(Path.Combine(folder.FullName, ".", "Source.Loxone"), source));
+            Assert.Throws<InvalidDataException>(() => revised.ExportCompiled(target + ".json", source));
+            Assert.Equal(original.ToBytes(), File.ReadAllBytes(source));
+            Assert.Equal(2, folder.GetFiles().Length);
+        }
+        finally
+        {
+            File.Delete(target);
+            File.Delete(source);
+            folder.Delete();
+        }
+    }
+
+    [Fact]
+    public void ExportNewCannotOverwriteAnyFile()
     {
         string path = Path.GetTempFileName();
         try

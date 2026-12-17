@@ -17,8 +17,11 @@ public sealed partial class NativeProject
 internal sealed class MiniserverProgram
 {
     private const string Pending = "/prog/sps_new.zip";
+    internal static readonly Regex ProgramName = new(@"\Asps_[0-9]+_([0-9]{14})[0-9]*\.(?:zip|loxcc)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private readonly byte[] backup;
     internal string Name { get; }
+    internal bool HasArchive => Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
     internal NativeProject Project { get; }
     internal string Serial { get; }
 
@@ -26,7 +29,7 @@ internal sealed class MiniserverProgram
     {
         Name = name;
         backup = bytes;
-        Project = NativeProject.Parse(ProgramArchive.Extract(bytes));
+        Project = NativeProject.Parse(HasArchive ? ProgramArchive.Extract(bytes) : ProgramArchive.Decode(bytes));
         if (Project.Index.FormatVersion != "285" || Project.Index.Problems.Count != 0)
             throw new InvalidDataException("The server project must use format 285 and have valid references.");
         Serial = Project.MiniserverSerial();
@@ -37,10 +40,18 @@ internal sealed class MiniserverProgram
         var files = await store.List("/prog", token);
         if (forUpload && files.Contains("sps_new.zip", StringComparer.OrdinalIgnoreCase))
             throw new InvalidDataException("There is already a pending program. Resolve it before uploading.");
-        var revisions = files.Select(name => Regex.Match(name, @"\Asps_[0-9]+_([0-9]{14})\.zip\z",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        var revisions = files.Select(name => ProgramName.Match(name))
             .Where(m => m.Success).OrderByDescending(m => m.Groups[1].Value, StringComparer.Ordinal).ToList();
-        if (revisions.Count == 0) throw new InvalidDataException("No dated program backup found in /prog.");
+        if (revisions.Count == 0)
+        {
+            int count = files.Count(name => name is not ("" or "." or ".."));
+            if (count == 0)
+                throw new InvalidDataException("FTP returned an empty /prog listing. Check whether this account can see the program files.");
+            var examples = files.Where(name => Regex.IsMatch(name, @"\Asps[0-9_.-]{1,48}\.(zip|loxcc)\z",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)).Take(2).ToArray();
+            throw new InvalidDataException($"FTP returned {count} entries in /prog. Expected sps_<version>_<YYYYMMDDhhmmss>.zip or .LoxCC." +
+                (examples.Length > 0 ? $" Found {string.Join(", ", examples)}." : " Check the program filenames in Loxone Config."));
+        }
         if (revisions.Count > 1 && revisions[0].Groups[1].Value == revisions[1].Groups[1].Value)
             throw new InvalidDataException("Multiple programs have the latest timestamp. Check in Config.");
         return revisions[0].Value;
@@ -57,6 +68,8 @@ internal sealed class MiniserverProgram
 
     internal Upload Prepare(NativeProject source, SubgraphProgram program)
     {
+        if (!HasArchive)
+            throw new InvalidDataException("Upload requires a current ZIP containing the program and its companion files.");
         if (!Matches(source))
             throw new InvalidDataException("Load the server copy and review the bindings before uploading.");
         var result = SubgraphCompiler.Compile(Project, program).Project;
