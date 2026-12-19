@@ -101,6 +101,7 @@ The test suite covers expansion, native XML preservation, optional functionality
 
 ## Documentation
 
+- [Roadmap](docs/roadmap.md) — planned improvements to users, previews, layouts and logic authoring
 - [Editor guide](docs/editor-guide.md) — rooms, Blueprint editing, native settings, app preview and Miniserver tools
 - [Workspace guide](docs/workspace.md) — import, matching, synchronization, compiler and scenarios
 - [Studio tools](docs/studio-tools.md) — simulation, extraction and reusable patterns
