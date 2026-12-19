@@ -5,6 +5,13 @@ namespace LoxStudio.Tests;
 
 public class PageCompilerTests
 {
+    [Fact]
+    public void GeneratedIdsRemainCompatibleWithPreRenameWorkspaces()
+    {
+        Assert.Equal("5ea27b93-36f8-c31f-ffff3775044eb503",
+            NativeEmitter.StableId("test-page", "root.source", "block"));
+    }
+
     private static NativeProject Source() => NativeProject.Parse("""
         <ControlList Version="285"><C Type="Document" U="root">
         <C Type="Page" U="p" Title="A">

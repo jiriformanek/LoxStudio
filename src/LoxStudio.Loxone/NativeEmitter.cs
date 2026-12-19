@@ -289,7 +289,9 @@ internal static class NativeEmitter
     internal static string StableId(string page, string path, string key, InstanceAnchor? anchor = null)
     {
         if (anchor != null) path = $"anchor/{anchor.Id}/{path}";
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"LoxStudio/{page}/{path}/{key}"));
+        // This namespace is part of the persisted ID algorithm. Keep it stable
+        // across application renames so existing workspace bindings still resolve.
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"LoxoneStudio/{page}/{path}/{key}"));
         string hex = Convert.ToHexStringLower(hash);
         return $"{hex[..8]}-{hex[8..12]}-{hex[12..16]}-ffff{hex[16..28]}";
     }
