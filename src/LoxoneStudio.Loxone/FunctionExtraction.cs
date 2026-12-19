@@ -11,6 +11,8 @@ public static class FunctionExtraction
         if (parts.Length == 2) return (parts[0] == "in" ? graph.Inputs : graph.Outputs)[parts[1]];
         var node = graph.Nodes[parts[0]];
         bool input = parts[1] == "in";
+        if (node.Native == MappingExpansion.NativeType && node.Expansion != null)
+            return (input ? graph.Outputs : graph.Inputs)[parts[2]];
         if (node.Call is string call)
         {
             var fn = program.Functions[call];
@@ -31,6 +33,8 @@ public static class FunctionExtraction
         var selected = selection.ToHashSet();
         if (selected.Count == 0 || !selected.IsSubsetOf(graph.Nodes.Keys))
             throw new InvalidDataException("Select at least one existing node.");
+        if (selected.Any(id => graph.Nodes[id].Native == MappingExpansion.NativeType))
+            throw new InvalidDataException("Keep Expand Mapping at the function interface when extracting internal logic.");
         string Unique(string hint, IEnumerable<string> taken)
         {
             var set = taken.ToHashSet();
@@ -39,7 +43,8 @@ public static class FunctionExtraction
             return candidate;
         }
         var id = Unique(name, graph.Nodes.Keys.Append("in").Append("out"));
-        var call = new Node(Call: name) { PreservePaths = true };
+        var call = new Node(Call: name) { PreservePaths = true,
+            ExposeConfiguration = selected.Any(key => graph.Nodes[key].ConfigurationEnabled) };
         var inside = new List<Wire>();
         var outside = new List<Wire>();
         var child = new Subgraph([], [], [], inside);
@@ -68,6 +73,17 @@ public static class FunctionExtraction
         foreach (var key in graph.Nodes.Keys.Where(selected.Contains).ToArray())
         {
             var node = graph.Nodes[key];
+            if (node.When is { } guard)
+            {
+                if (!forwarded.TryGetValue(guard.Parameter, out var parameter))
+                {
+                    parameter = Unique(guard.Parameter, child.Parameters.Keys);
+                    child.Parameters.Add(parameter, graph.Parameters[guard.Parameter]);
+                    call.Args.Add(parameter, JsonSerializer.SerializeToElement("$" + guard.Parameter));
+                    forwarded.Add(guard.Parameter, parameter);
+                }
+                node = node with { When = guard with { Parameter = parameter } };
+            }
             if (Primitive.IsVariable(node.Native) && (node.Scope ?? Scope.Local) == Scope.Local &&
                 graph.Nodes.Any(p => !selected.Contains(p.Key) && Primitive.IsVariable(p.Value.Native) &&
                     (p.Value.Scope ?? Scope.Local) == Scope.Local &&

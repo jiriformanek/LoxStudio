@@ -8,11 +8,31 @@ namespace LoxoneStudio.Tests;
 public class ShadingTests
 {
     [Fact]
+    public void PropertyChoicesPreserveConfigCodesAndQuantitiesUseSuffixes()
+    {
+        var properties = ShadingSettings.Fields;
+        Assert.Equal("36 s", properties["TimeEnd"].Format("36"));
+        Assert.Equal("90°", properties["Dir"].Format("90"));
+        Assert.Equal("-30 min", properties["SSoff"].Format("-30"));
+        Assert.Equal("60 mm", properties["Space"].Format("60"));
+        Assert.All(properties.Values, property => Assert.False(string.IsNullOrWhiteSpace(property.Help)));
+        foreach (var (key, count) in new Dictionary<string, int>
+            { ["Type"] = 7, ["WP"] = 3, ["AutoShadeEnd"] = 4, ["AutMode"] = 4, ["Rdd"] = 2 })
+        {
+            var field = properties[key];
+            Assert.Equal(Enumerable.Range(0, count), field.Options!.Keys);
+            foreach (int code in field.Options.Keys) field.Validate(key, code);
+            Assert.Throws<InvalidDataException>(() => field.Validate(key, count));
+            Assert.Throws<InvalidDataException>(() => field.Validate(key, .5m));
+        }
+    }
+
+    [Fact]
     public void RoomShadeExposesTwoButtonInputsAndTwoMotorOutputsWithInheritedConfig()
     {
         var program = SubgraphTests.Example("shade-control");
         var room = program.Functions["Room Shade"];
-        Assert.Equal(["up", "down"], room.Inputs.Keys);
+        Assert.Equal(["up", "down", "wind protection", "wake", "wakeReset", "wakePermitted", "wakeEnabled", "wakeWeatherOpen"], room.Inputs.Keys);
         Assert.Equal(["motorUp", "motorDown"], room.Outputs.Keys);
         var spec = Primitive.Get("AutoJalousie");
         Assert.Equal(23, spec.Parameters.Count);
@@ -42,6 +62,7 @@ public class ShadingTests
         NativeProject Compile() => SubgraphCompiler.Compile(source, SubgraphProgram.Parse(program.ToJson())).Project;
         var first = Compile();
         Assert.Empty(first.Index.Problems);
+        Assert.DoesNotContain(first.Index.Objects.Values, b => b.Type == "RSFlipFlop");
         Assert.Equal("36", first.Index.Connectors["TimeEnd"].DefaultValue);
         Assert.Null(first.Index.Connectors["TimeEndDown"].DefaultValue);
         Assert.Contains(first.Index.Connections, c => c.Source.Id == "OutputUp" && c.Target.Id == "raise");
@@ -157,6 +178,84 @@ public class ShadingTests
         simulation.Apply((0, "root.in.reset", 1), (0, "root.in.permitted", 0));
         simulation.Apply((0, "root.in.reset", 0), (0, "root.in.permitted", 1));
         Assert.Equal(0, Pulse());
+    }
+
+    [Fact]
+    public void RoomShadeMorningWaitsForPermissionAndWindSafetyAndRespectsRoomSwitch()
+    {
+        var program = SubgraphTests.Example("shade-control");
+        var instance = new PageCall("Test", "Room Shade", [], []);
+        program = program with { Instances = [instance] };
+        var off = SubgraphCompiler.Preview(program, true).Single();
+        Assert.Contains("wake", off.InactiveInputs);
+        Assert.DoesNotContain(off.Blocks, b => b.Path.StartsWith("root.morning."));
+        Assert.StartsWith("root.buttons.", Assert.Single(off.Wires, w => w.To == "root.blind.in.EndUp").From);
+        instance.Args["EnableWake"] = JsonSerializer.SerializeToElement(true);
+        instance.Args["MorningPosition"] = JsonSerializer.SerializeToElement(1);
+        instance.Args["UseWakeSwitch"] = JsonSerializer.SerializeToElement(true);
+        instance.Args["UseWindProtection"] = JsonSerializer.SerializeToElement(true);
+        var sim = new GraphSimulation(program);
+        decimal Raise() => sim.Read(0, "root.blind.in.EndUp");
+        void Set(string pin, int value) => sim.Apply((0, "root.in." + pin, value));
+        Set("wake", 1);
+        Set("wake", 0);
+        Set("wakeEnabled", 1);
+        Set("wakePermitted", 1);
+        Assert.Equal(0, Raise());
+        Set("wakePermitted", 0);
+        Set("wind protection", 1);
+        Set("wake", 1);
+        Set("wake", 0);
+        Set("wakePermitted", 1);
+        Assert.Equal(0, Raise());
+        Set("wakeEnabled", 0);
+        Set("wind protection", 0);
+        Assert.Equal(0, Raise());
+        Set("wakeEnabled", 1);
+        Assert.Equal(1, Raise());
+        sim.Advance(0.5m);
+        Assert.Equal(0, Raise());
+        Set("wakeReset", 1);
+        Set("wakeReset", 0);
+        Set("wakePermitted", 0);
+        Set("wakePermitted", 1);
+        Assert.Equal(0, Raise());
+        Assert.Equal(0, sim.Read(0, "root.blind.in.EndDown"));
+    }
+
+    [Theory]
+    [InlineData(0, 0, 0, 1)]
+    [InlineData(1, 0, 1, 0)]
+    [InlineData(2, 0, 0, 1)]
+    [InlineData(2, 1, 1, 0)]
+    public void MorningPositionSelectsOneCommandAndSamplesWeather(int mode, int weather, int raise, int horizontal)
+    {
+        var program = SubgraphTests.Example("shade-control");
+        var instance = new PageCall("Test", "Room Shade", [], []);
+        program = program with { Instances = [instance] };
+        instance.Args["EnableWake"] = JsonSerializer.SerializeToElement(true);
+        if (mode != 0) instance.Args["MorningPosition"] = JsonSerializer.SerializeToElement(mode);
+        var sim = new GraphSimulation(program);
+        var graph = sim.Pages.Single();
+        Assert.Equal(mode == 2, graph.Blocks.Any(b => b.Path == "root.morningPosition.sample"));
+        Assert.Equal(mode != 2, graph.InactiveInputs.Contains("wakeWeatherOpen"));
+        sim.Apply((0, "root.in.wakePermitted", 1), (0, "root.in.wakeWeatherOpen", weather));
+        sim.Apply((0, "root.in.wake", 1));
+        sim.Apply((0, "root.in.wake", 0));
+        if (mode == 2)
+        {
+            // Weather changes before the delayed command. The sample taken at
+            // release determines the position for the entire pulse.
+            sim.Apply((0, "root.in.wakeWeatherOpen", 1 - weather));
+            sim.Advance(0.1m);
+        }
+        Assert.Equal(raise, sim.Read(0, "root.blind.in.EndUp"));
+        Assert.Equal(horizontal, sim.Read(0, "root.blind.in.Shade"));
+        sim.Advance(0.5m);
+        Assert.Equal(0, sim.Read(0, "root.blind.in.EndUp"));
+        Assert.Equal(0, sim.Read(0, "root.blind.in.Shade"));
+        instance.Args["MorningPosition"] = JsonSerializer.SerializeToElement(3);
+        Assert.Throws<InvalidDataException>(() => SubgraphCompiler.Preview(program, true));
     }
 
     // An existing actuator profile and an unrelated click detector. The detector

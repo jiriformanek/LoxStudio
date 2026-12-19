@@ -89,12 +89,12 @@ public static class WiringMatcher
                 block.Adopt?.Wired == true ? block.Adopt.Id : null);
         }
 
-        Dictionary<string, Binding> Resolve(bool input)
+        Dictionary<string, Binding> Resolve(bool input, IEnumerable<string>? keys = null)
         {
             var options = catalog.Choices(call.Page, input, null)
                 .Where(o => o.Local && o.Unavailable == null && o.Binding.Id != null).ToArray();
             var bound = new Dictionary<string, Binding>();
-            foreach (var key in (input ? definition.Inputs : definition.Outputs).Keys)
+            foreach (var key in keys ?? (input ? definition.Inputs : definition.Outputs).Keys)
             {
                 var wanted = graph.Wires.Where(w => input ? w.From == "root.in." + key : w.To == "root.out." + key)
                     .Select(w => Port(input ? w.To : w.From, input)).ToArray();
@@ -112,6 +112,7 @@ public static class WiringMatcher
                             ids.Contains(c.ObjectId) ? c.ObjectId : null)).Order();
                     if (actual.SequenceEqual(wanted)) candidates.Add(binding);
                 }
+                if (!input && candidates.Count == 0) continue;
                 if (candidates.Count != 1)
                     throw new InvalidDataException($"No unique wiring match for {key}.");
                 bound.Add(key, candidates[0]);
@@ -119,9 +120,16 @@ public static class WiringMatcher
             return bound;
         }
 
+        if (!unbound && Resolve(false, definition.Outputs.Keys.Except(call.Outputs.Keys)).Count > 0)
+            throw new InvalidDataException("Recover or explicitly bind existing hardware outputs before importing a partial call.");
         var resolved = unbound ? call with { Inputs = Resolve(true), Outputs = Resolve(false) } : call;
         var edits = new HardwareEdits(source);
-        var emit = edits.Prepare(pageId, graph with { Instance = resolved }, settings == null ? null : settings.Observe);
+        var emit = edits.Prepare(pageId, graph with
+        {
+            Instance = resolved,
+            Wires = graph.Wires.Where(w => !w.To.StartsWith("root.out.", StringComparison.Ordinal) ||
+                resolved.Outputs.ContainsKey(w.To[9..])).ToArray()
+        }, settings == null ? null : settings.Observe);
         var copy = source.CopyPage(pageId);
         static IEnumerable<string?> References(XElement page) => page.Elements("C").Select(c => (string?)c.Attribute("Ref"));
         static IEnumerable<(string?, string?)> Drivers(XElement page) => page.Descendants("Co")

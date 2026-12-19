@@ -38,6 +38,25 @@ public sealed partial class NativeProject
                 a == null ? null : Describe(obj), b == null ? null : Describe(obj));
             else
             {
+                if (obj.Type == "OutputRef" && Index.Objects[id].PageId is { } previous && obj.PageId != previous)
+                    Add("Output page", Index.Objects[previous].Title, page);
+                WeeklySchedule.Compare(a, b, Add);
+                if (obj.Type == "PulseAt") Add("Pulse time (s)", (string?)a.Attribute("Sec"), (string?)b.Attribute("Sec"));
+                if (obj.Type == "Radio")
+                    for (int n = 1; n <= 9; n++) Add("Label " + n, (string?)a.Attribute("T" + n), (string?)b.Attribute("T" + n));
+                if (a.Element("IoData") != null || b.Element("IoData") != null)
+                    foreach (var (key, caption) in AppPresentation.Fields)
+                    {
+                        string? Display(XElement item)
+                        {
+                            var value = AppPresentation.Read(item, key);
+                            if (key is "Visu" or "UseInFav" or "StateOnly") return value == "true" ? "Yes" : "No";
+                            if (key is "Pr" or "Cr" && value != null && Index.Objects.TryGetValue(value, out var target))
+                                return target.Title + " · " + value[..Math.Min(value.Length, 8)];
+                            return value;
+                        }
+                        Add("App · " + caption, Display(a), Display(b));
+                    }
                 foreach (string key in new[] { "Title", "Type", "Analog", "LinkRefType" })
                     Add(key, (string?)a.Attribute(key), (string?)b.Attribute(key));
             }

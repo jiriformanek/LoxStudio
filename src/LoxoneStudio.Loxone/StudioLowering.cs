@@ -26,7 +26,7 @@ internal static class StudioLowering
         {
             var blocks = new List<NativeNode>();
             var wires = new List<Wire>();
-            var result = new PageGraph(graph.Instance, blocks, wires);
+            var result = graph with { Blocks = blocks, Wires = wires };
             var driver = graph.Wires.ToDictionary(w => w.To, w => w.From);
             var aliases = new Dictionary<string, string>();
             foreach (var node in graph.Blocks)
@@ -43,6 +43,15 @@ internal static class StudioLowering
 
                 switch (node.NativeType)
                 {
+                    case "DigitalDayTimer":
+                        blocks.Add(node with { NativeType = "DayTimer", CreateConfigurable = true, DigitalTimer = true });
+                        break;
+                    case "AppSwitch":
+                        blocks.Add(node with { NativeType = "PushButton", CreateConfigurable = true });
+                        break;
+                    case "AppPulse":
+                        blocks.Add(node with { NativeType = "PButtonT", CreateConfigurable = true });
+                        break;
                     case "Reroute":
                     case "NumberReroute":
                     case "ExecReroute":
@@ -123,18 +132,19 @@ internal static class StudioLowering
             var simple = graph.Blocks.Where(n => !Primitive.IsStudio(n.NativeType)).Select(n => n.Path).ToHashSet();
             wires.AddRange(graph.Wires.Where(w => w.To.StartsWith("root.out.", StringComparison.Ordinal) ||
                 simple.Contains(w.To[..w.To.LastIndexOf(".in.", StringComparison.Ordinal)])));
-            for (int i = 0; i < wires.Count; i++)
+            string? Resolve(string from)
             {
-                var from = wires[i].From;
                 int remaining = aliases.Count;
-                while (aliases.TryGetValue(from, out var next))
+                while (from != null && aliases.TryGetValue(from, out var next))
                 {
                     if (--remaining < 0) throw new InvalidDataException("Execution cycle without a delay.");
                     from = next;
                 }
-                wires[i] = wires[i] with { From = from };
+                return from;
             }
-            return result;
+            for (int i = 0; i < wires.Count; i++) wires[i] = wires[i] with { From = Resolve(wires[i].From)! };
+            return result with { SignalSources = graph.SignalSources.Select(p => (p.Key, Value: Resolve(p.Value)))
+                .Where(p => p.Value != null).ToDictionary(p => p.Key, p => p.Value!) };
         }
         return pages.Select(Translate).ToArray();
     }

@@ -135,6 +135,6 @@ public static class GraphOptimizer
                 if (Owner(driver, ".out.") is string path && blocks.ContainsKey(path) && live.Add(path)) work.Enqueue(path);
             }
         return graph with { Blocks = graph.Blocks.Where(n => live.Contains(n.Path)).Select(n => blocks[n.Path]).ToArray(),
-            Wires = wires };
+            Wires = wires, SignalSources = graph.SignalSources.ToDictionary(p => p.Key, p => aliases.GetValueOrDefault(p.Value, p.Value)) };
     }
 }

@@ -10,7 +10,7 @@ public partial class MainWindow
     private PageScene ComposeScene(ExplorerPage entry)
     {
         PageScene Create(string id, string? caption = null) =>
-            new(projection!.Build.Project, id, projection.Calls[id], original, caption, doc.Program.Pages?.GetValueOrDefault(id));
+            new(projection!.Build.Project, id, projection.Calls[id], original, caption, doc.Program.Pages?.GetValueOrDefault(id), doc.Program);
         if (CurrentRoom is not { } room) return Create(entry.Id!);
         bool byPurpose = room.UsesRoomSections;
         if (!byPurpose && room.Sections.Count == 1) return Create(entry.Id!);
@@ -167,7 +167,13 @@ public partial class MainWindow
         NativeSurface.PageWire = wire;
         NativeSurface.InvalidateVisual();
         Btn(Inspector, "←  Page nodes", () => InspectPage(null), Mint);
-        TitleLine("Connection", "Signal");
+        TitleLine("Connection", RoomAsset.IsWindow(b.Address) ? "◇ Window · compile time" : "Signal");
+        if (a.Members is { } sources && b.Members is { } targets)
+        {
+            foreach (var (source, target) in sources.Zip(targets)) Explain(source.Name + " → " + target.Name);
+            Btn(Inspector, "Edit individual pins", TogglePins, Mint);
+            Explain("Deleting this wire disconnects all signals in this port.");
+        }
         foreach (var pin in new[] { a, b })
         {
             Heading(Inspector, pin.Output ? "From" : "To");

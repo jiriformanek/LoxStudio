@@ -55,9 +55,15 @@ internal static class WiredRoutes
             foreach (var port in Primitive.Get(repeat.NativeType).Block.Outputs)
             {
                 var pin = catalog.Port(anchor!.Id, port.Name);
-                int expected = graph.Wires.Count(w => w.From == $"{repeat.Path}.out.{port.Name}");
+                var wires = graph.Wires.Where(w => w.From == $"{repeat.Path}.out.{port.Name}").ToArray();
+                int expected = wires.Length;
+                // While matching, output placeholders may have no hardware
+                // destination. The final emission still verifies all drivers.
+                int optional = wires.Count(w => w.To.StartsWith("root.out.", StringComparison.Ordinal) &&
+                    graph.Instance.Outputs.GetValueOrDefault(w.To[9..])?.Type is null or "Probe");
                 if (expected == 0 && !Primitive.Get(repeat.NativeType).Keys.Contains(port.Name)) continue;
-                if (pin == null || catalog.Consumers(pin.Id).Count() != expected)
+                int actual = pin == null ? -1 : catalog.Consumers(pin.Id).Count();
+                if (actual < expected - optional || actual > expected)
                     throw new InvalidDataException($"The connections on {repeat.NativeType}.{port.Name} differ from the function.");
             }
         void Narrow(string path, Func<string, bool> matches)

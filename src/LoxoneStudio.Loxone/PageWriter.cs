@@ -9,7 +9,8 @@ public sealed partial class NativeProject
     // Locate boundaries using the XML reader, including when a page contains
     // nested C elements or literal markup in comments or CDATA.
     internal NativeProject RewritePages(IReadOnlyDictionary<string, Action<XElement>> edits,
-        IReadOnlyDictionary<string, Action<XElement>>? connectors = null)
+        IReadOnlyDictionary<string, Action<XElement>>? connectors = null,
+        IReadOnlyDictionary<string, Action<XElement>>? devices = null)
     {
         int bom = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
         var text = Utf8.GetString(bytes, bom, bytes.Length - bom);
@@ -34,6 +35,7 @@ public sealed partial class NativeProject
             var changes = reader.Name switch
             {
                 "C" when reader.GetAttribute("Type") == "Page" => edits,
+                "C" => devices,
                 "Co" => connectors,
                 _ => null
             };
@@ -68,8 +70,8 @@ public sealed partial class NativeProject
                 page.WriteTo(writer);
             cursor = end;
         }
-        if (count != edits.Count + (connectors?.Count ?? 0))
-            throw new InvalidDataException("Missing target page or hardware connector.");
+        if (count != edits.Count + (connectors?.Count ?? 0) + (devices?.Count ?? 0))
+            throw new InvalidDataException("Missing target page, device or hardware connector.");
         result.Write(Utf8.GetBytes(text[cursor..]));
         var project = new NativeProject(result.ToArray());
         if (project.Index.Problems.Count != 0)

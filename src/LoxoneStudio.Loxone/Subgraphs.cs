@@ -12,8 +12,42 @@ public sealed record WireConnector(string From, string To, int Number)
     public NodePosition? ToOffset { get; init; }
 }
 
+public sealed record RoomItem(string Kind, string Name, string? Block = null)
+{
+    public string Id { get; init; } = Guid.NewGuid().ToString("N");
+    // Positions are fractions of the room outline. Only explicit Blueprint
+    // connections consume the button or sensor's local input references.
+    public NodePosition? Symbol { get; init; }
+    public string? Reference { get; init; }
+    public string? DownReference { get; init; }
+    public string? OpenReference { get; init; }
+    // Native app control associated with a room symbol for presentation.
+    public string? AppStatusReference { get; init; }
+    public bool? InvertContact { get; init; }
+    // Contact 1 uses Reference so existing single buttons need no migration.
+    public int? ContactCount { get; init; }
+    public bool? SideBySide { get; init; }
+    public Dictionary<int, string>? OtherContacts { get; init; }
+    public bool? FollowWall { get; init; }
+    public Dictionary<string, decimal>? ShadeSettings { get; init; }
+}
+public sealed record RoomOutline(double Left, double Top, double Width, double Height);
+public sealed record LightGroup(string Id, string Name, string[] LightIds);
+public sealed record HouseAccessory(string Name, string[] Pages);
+public sealed record ShadingGroup(string Id, string Name, string[] WindowIds);
+
 public sealed record StudioPage(string Id, string Name, Dictionary<string, string> Sections)
 {
+    public RoomItem[]? Items { get; init; }
+    public RoomOutline? Outline { get; init; }
+    // Geographic bearing of the top of the schematic, clockwise from north.
+    // Missing means the original north-up orientation.
+    public decimal? PlanBearing { get; init; }
+    public LightGroup[]? LightGroups { get; init; }
+    public RoomMapping[]? Mappings { get; init; }
+    public ShadingGroup[]? ShadingGroups { get; init; }
+    public string[]? LinkedRooms { get; init; }
+    public bool? ShowInGarden { get; init; }
     // Section names above belong to the Config mapping. Room frames are a
     // Studio view and can group blocks from different mapped pages.
     public Dictionary<string, string>? BlockSections { get; init; }
@@ -25,10 +59,19 @@ public sealed record StudioPage(string Id, string Name, Dictionary<string, strin
 public sealed record SubgraphProgram(Dictionary<string, Subgraph> Functions, IReadOnlyList<PageCall> Instances)
 {
     public Dictionary<string, Dictionary<string, string>>? Types { get; init; }
+    public Dictionary<string, MappingType>? MappingTypes { get; init; }
     public Dictionary<string, TestScenario>? Scenarios { get; init; }
     public StudioPage[]? StudioPages { get; init; }
+    // Keyed by hardware or memory ID, shared across all local reference symbols.
+    public Dictionary<string, string>? HouseIo { get; init; }
+    // Stable publication IDs, independent of display names and source changes.
+    public Dictionary<string, PublishedSignal>? PublishedSignals { get; init; }
+    // Outside page XML, so one device has one presentation across every room.
+    public Dictionary<string, Dictionary<string, string>>? DevicePresentation { get; init; }
     public WireConnector[]? PageConnectors { get; init; }
     public Dictionary<string, PageDesign>? Pages { get; init; }
+    public Dictionary<string, WindowRow[]>? WindowTables { get; init; }
+    public HouseAccessory[]? Accessories { get; init; }
     public bool? Optimize { get; init; }
     public static SubgraphProgram Load(string path) => Parse(File.ReadAllBytes(path));
     public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(PortGroups.Definitions(this), Options);
@@ -81,28 +124,61 @@ public sealed record Subgraph(Dictionary<string, SignalKind> Inputs, Dictionary<
 {
     public string? Category { get; init; }
     public Dictionary<string, string>? PortTooltips { get; init; }
+    // A public input can default to a stable publication. An explicit caller
+    // wire or binding supplies the input instead.
+    public Dictionary<string, string>? PublishedInputs { get; init; }
     public WireConnector[]? Connectors { get; init; }
     public Dictionary<string, Parameter> Parameters { get; init; } = [];
     public Dictionary<string, NodePosition>? Layout { get; init; }
     public Dictionary<string, string>? InputGroups { get; init; }
     public Dictionary<string, string>? OutputGroups { get; init; }
+    // Stable scalar keys for groups assembled from existing connected signals.
+    public Dictionary<string, string[]>? GroupFields { get; init; }
+    public MappingInputDefinition? MappingInput { get; init; }
+    // Hide and remove interface leaves below the selected numeric count.
+    public Dictionary<string, PortMinimum>? PortMinimums { get; init; }
+    public HashSet<string>? SplitPins { get; init; }
     public Dictionary<string, string[]>? Comments { get; init; }
     public Dictionary<string, NodePosition>? Bookmarks { get; init; }
 }
 
 public sealed record NodePosition(double X, double Y);
+public sealed record PortMinimum(string Parameter, int Minimum);
 public sealed record Parameter(SignalKind Type,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] JsonElement Default = default)
 {
     // Propagate an omitted argument instead of writing a guessed value into Config.
     public bool? Inherit { get; init; }
+    public string? Caption { get; init; }
+    public string? Help { get; init; }
+    // Display unit for custom numeric parameters (for example °C).
+    public string? Unit { get; init; }
+    // Keep units, options and validation when a native setting is exposed and renamed.
+    public string? NativeSetting { get; init; }
+    // Discrete numeric parameters use explicit codes and display labels.
+    public Dictionary<int, string>? Options { get; init; }
+    // A Boolean compile-time parameter can default to whether a call input is connected.
+    public string? ConnectedInput { get; init; }
     [JsonIgnore] public bool Required => Inherit != true && Default.ValueKind == JsonValueKind.Undefined;
 }
 public sealed record Selection(bool? Remanent = null, string? Title = null, string? Id = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Wired = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Repeat = false);
+public sealed record CompileWhen(string Parameter, bool Value);
 public sealed record Node(string? Native = null, string? Call = null, string? Label = null, Selection? Adopt = null)
 {
+    // Missing retains the configuration access of older workspaces. New editor
+    // nodes opt in explicitly; a call can forward its child's exported settings.
+    public bool? ExposeConfiguration { get; init; }
+    public string? ConfigurationLabel { get; init; }
+    internal bool ConfigurationEnabled => ExposeConfiguration != false &&
+        (Call != null || Native != null && !Primitive.IsStudio(Native));
+    // An empty value requests an ordinary input on this particular call.
+    public Dictionary<string, string>? PublishedOverrides { get; init; }
+    // Older shading wrappers already forwarded window settings implicitly.
+    public bool? WindowInput { get; init; }
+    public CompileWhen? When { get; init; }
+    public MappingExpansion? Expansion { get; init; }
     // An extracted call keeps the native identities its contents had in the caller.
     public bool? PreservePaths { get; init; }
     public string? Variable { get; init; }
@@ -116,6 +192,8 @@ public sealed record InstanceAnchor(string Id, string Name);
 public sealed record PageCall(string Page, string Function, Dictionary<string, Binding> Inputs,
     Dictionary<string, Binding> Outputs)
 {
+    public Dictionary<string, string>? PublishedOverrides { get; init; }
+    [JsonIgnore] internal HashSet<string>? WiredInputs { get; init; }
     public Dictionary<string, JsonElement> Args { get; init; } = [];
     public InstanceAnchor? Anchor { get; init; }
     public bool? KeepTitles { get; init; }
@@ -142,12 +220,27 @@ public sealed record PageCall(string Page, string Function, Dictionary<string, B
 public sealed record NativeNode(string Path, string NativeType, string? Label, Selection? Adopt,
     Dictionary<string, JsonElement> Settings)
 {
+    internal bool ConfigurationExposed { get; init; }
+    internal string? ConfigurationCaption { get; init; }
+    internal bool CreateConfigurable { get; init; }
+    internal bool DigitalTimer { get; init; }
+    internal HashSet<string> ExplicitSettings { get; init; } = [];
     internal string? Variable { get; init; }
     internal Scope Scope { get; init; }
     internal string? LocalOwner { get; init; }
 }
 public sealed record PageGraph(PageCall Instance, IReadOnlyList<NativeNode> Blocks, IReadOnlyList<Wire> Wires)
 {
+    internal Dictionary<string, string> SignalSources { get; init; } = [];
+    internal Dictionary<string, string> NativePaths { get; init; } = [];
+    internal Dictionary<string, string> FunctionPaths { get; init; } = [];
+    internal Dictionary<string, PublishedInputBinding> PublishedInputs { get; init; } = [];
+    internal Dictionary<string, string> PublishedDrivers { get; init; } = [];
+    internal HashSet<string> InactiveInputs { get; init; } = [];
+    internal HashSet<string> InactiveOutputs { get; init; } = [];
+    internal HashSet<string> Excluded { get; init; } = [];
+    internal Dictionary<string, string> WindowOutputs { get; init; } = [];
+    internal Dictionary<string, string> Choices { get; init; } = [];
     internal Dictionary<string, (PageCall Writer, string Path, string Pin)> External { get; init; } = [];
 }
 public sealed record NativeBuild(NativeProject Project, IReadOnlyList<PageGraph> Pages)
@@ -198,7 +291,9 @@ internal sealed partial record Primitive(NativeBlock Block, string[] RequiredInp
         if (delay) settings.Add("Delay", new(SignalKind.Duration));
         // Omitted remanence preserves the existing native setting.
         var trigger = delay ? new Field("InputTrigger", new FixedArray(Bit, 2)) : Port("InputTrigger");
-        return new(new(delay ? "OnPulseDelay" : "Monoflop", [trigger, Port("Reset")], [Port("Q")]),
+        Field[] inputs = delay ? [trigger, Port("Reset")] :
+            [trigger, Port("Reset"), new("Time", new Scalar(SignalKind.Number))];
+        return new(new(delay ? "OnPulseDelay" : "Monoflop", inputs, [Port("Q")]),
             [delay ? "InputTrigger[0]" : "InputTrigger"],
             delay ? ["InputTrigger", "Reset", "Remanence", "Delay", "Time", "Q"]
                   : ["InputTrigger", "Reset", "Remanence", "Time", "Q"], settings);
@@ -216,10 +311,12 @@ internal sealed partial record Primitive(NativeBlock Block, string[] RequiredInp
         new Primitive(new("RSFlipFlop", [Port("InputS"), Port("InputTrigger"), Port("InputR")], [Port("Q")]),
             [], ["InputS", "InputTrigger", "InputR", "Remanence", "Q"], []),
         Shade("AutoJalousie", "OutputUp", "OutputDown"), Shade("CentralShade", "OutOpen", "OutClose"),
-        new Primitive(new("LightController2", [Port("I1"), Port("Reset"), Port("I2"), Port("I3"),
-            Port("Move"), new("Brightness", new Scalar(SignalKind.Number))],
-            [Port("AQ1"), Port("AQ2"), Port("AQ3"), Port("AQ4"), Port("OutputReset")]),
-            ["I1"], ["I1", "Reset", "AQ1"], [], Imported: true)
+        new Primitive(new("LightController2", [.. Enumerable.Range(1, 8).Select(n => Port("I" + n)),
+            .. Enumerable.Range(1, 8).Select(n => Port("Sel" + n)), Port("Reset"),
+            Port("Move"), new("Brightness", new Scalar(SignalKind.Number)),
+            new("MoveOn", new Scalar(SignalKind.Number)), new("MoveScene", new Scalar(SignalKind.Number))],
+            [.. Enumerable.Range(1, 20).Select(n => Port("AQ" + n)), Port("OutputReset")]),
+            ["I1"], ["I1", "Reset", "AQ1"], ControllerSettings.Parameters("LightController2"), Imported: true)
     }.Concat(Additional()).Concat(Extended()).ToDictionary(p => p.Block.Name);
 
     public static IEnumerable<string> Names => Catalog.Keys;

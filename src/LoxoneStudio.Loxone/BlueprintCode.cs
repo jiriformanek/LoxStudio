@@ -19,6 +19,9 @@ public static class BlueprintCode
                 if (paths.Count >= 100_000) throw new InvalidDataException("Too many structured pins.");
                 paths.Add(prefix + key, prefix + PortGroups.Display(key));
             }
+            foreach (var group in ReferencePort.List(fn, input))
+                foreach (var (key, field) in group.Fields.Zip(ReferencePort.Names(group.Type)))
+                    paths[prefix + key] = prefix + group.Name + "." + field;
         }
         Add("in.", graph, true);
         Add("out.", graph, false);
@@ -40,8 +43,10 @@ public static class BlueprintCode
         var g = PortGroups.Definitions(program).Functions[function];
         var text = new StringBuilder();
         void Line(params string[] parts) => text.AppendLine(string.Join(" ", parts));
-        foreach (var (key, kind) in g.Inputs) Line("input", Quote(key), kind.ToString());
+        foreach (var (key, kind) in g.Inputs)
+            Line("input", Quote(key), kind.ToString() + (g.PublishedInputs?.GetValueOrDefault(key) is string publication ? " published " + Quote(publication) : ""));
         foreach (var (key, kind) in g.InputGroups ?? []) Line("input", Quote(key), kind);
+        if (MappingExpansion.InputOf(g) is { } mappingInput) Line("mappingInput", Quote(mappingInput.Name), Quote(mappingInput.Type));
         foreach (var (key, kind) in g.Outputs) Line("output", Quote(key), kind.ToString());
         foreach (var (key, kind) in g.OutputGroups ?? []) Line("output", Quote(key), kind);
         foreach (var (key, spec) in g.Parameters)
@@ -51,12 +56,19 @@ public static class BlueprintCode
         foreach (var (id, node) in g.Nodes)
         {
             Line(node.Native == null ? "call" : "block", Quote(id), Quote(node.Native ?? node.Call!));
+            if (node.When is { } guard) Line("  when", Quote(guard.Parameter), guard.Value ? "true" : "false");
             foreach (var (key, value) in node.Args)
                 Line("  arg", Quote(key), "=", value.ValueKind == JsonValueKind.String ? Quote(value.GetString()!) : value.GetRawText());
+            foreach (var (key, publication) in node.PublishedOverrides ?? []) Line("  publishedOverride", Quote(key), Quote(publication));
             if (node.Label != null) Line("  label", Quote(node.Label));
+            if (node.ExposeConfiguration is bool exposed)
+                Line("  configuration", exposed ? "true" : "false",
+                    node.ConfigurationLabel == null ? "" : Quote(node.ConfigurationLabel));
             if (node.Variable != null) Line("  variable", Quote(node.Variable));
             if (node.Scope != null) Line("  scope", node.Scope.ToString()!);
             if (node.PreservePaths is bool preserve) Line("  preservePaths", preserve ? "true" : "false");
+            if (node.WindowInput is bool window) Line("  windowInput", window ? "true" : "false");
+            if (node.Expansion != null) Line("  mappingExpansion", JsonSerializer.Serialize(node.Expansion, Compact));
             if (node.Adopt != null) Line("  adopt", JsonSerializer.Serialize(node.Adopt, Compact));
         }
         text.AppendLine();
@@ -74,7 +86,8 @@ public static class BlueprintCode
         var old = copy.Functions[function];
         var inputs = new Dictionary<string, string>();
         var outputs = new Dictionary<string, string>();
-        var graph = old with { Inputs = [], Outputs = [], Nodes = [], Wires = [], Parameters = [],
+        var defaults = new Dictionary<string, string>();
+        var graph = old with { Inputs = [], Outputs = [], Nodes = [], Wires = [], Parameters = [], PublishedInputs = defaults,
             InputGroups = inputs, OutputGroups = outputs };
         var wires = new List<Wire>();
         var lines = code.Replace("\r", "").Split('\n');
@@ -123,9 +136,17 @@ public static class BlueprintCode
                     case "output":
                         var name = Next();
                         var kind = Next();
-                        if (kind is "Boolean" or "Number" or "Execution")
+                        if (kind is "Boolean" or "Number" or "Text" or "Execution")
                             (op == "input" ? graph.Inputs : graph.Outputs).Add(name, Enum.Parse<SignalKind>(kind));
                         else (op == "input" ? inputs : outputs).Add(name, kind);
+                        if (rest.Length > 0 && op == "input" && (kind is "Boolean" or "Number"))
+                        {
+                            if (Next() != "published") throw new InvalidDataException("Expected published followed by a publication ID.");
+                            defaults.Add(name, Next());
+                        }
+                        break;
+                    case "mappingInput":
+                        graph = graph with { MappingInput = new(Next(), Next()) };
                         break;
                     case "param":
                         var key = Next();
@@ -134,7 +155,12 @@ public static class BlueprintCode
                         bool inherit = rest.Trim() == "inherit";
                         if (inherit) Next();
                         graph.Parameters.Add(key, new(Enum.Parse<SignalKind>(type), rest.Length > 0 ? Value(false) : default)
-                            { Inherit = inherit ? true : null });
+                            { Inherit = inherit ? true : null, Caption = old.Parameters.GetValueOrDefault(key)?.Caption,
+                                NativeSetting = old.Parameters.GetValueOrDefault(key)?.NativeSetting,
+                                Unit = old.Parameters.GetValueOrDefault(key)?.Unit,
+                                Options = old.Parameters.GetValueOrDefault(key)?.Options,
+                                ConnectedInput = old.Parameters.GetValueOrDefault(key)?.ConnectedInput,
+                                Help = old.Parameters.GetValueOrDefault(key)?.Help });
                         break;
                     case "block":
                     case "call":
@@ -144,7 +170,14 @@ public static class BlueprintCode
                         else if (!copy.Functions.ContainsKey(target)) throw new InvalidDataException("Unknown function " + target);
                         if (current is "in" or "out" || current.IndexOfAny(['.', '[', ']']) >= 0)
                             throw new InvalidDataException("Invalid block name.");
-                        graph.Nodes.Add(current, op == "block" ? new(target) : new(Call: target));
+                        var declared = op == "block" ? new Node(target) : new Node(Call: target);
+                        var previous = old.Nodes.GetValueOrDefault(current);
+                        bool same = previous != null && previous.Native == declared.Native && previous.Call == declared.Call;
+                        graph.Nodes.Add(current, declared with
+                        {
+                            ExposeConfiguration = same ? previous!.ExposeConfiguration : false,
+                            ConfigurationLabel = same ? previous!.ConfigurationLabel : null
+                        });
                         break;
                     case "wire":
                         var from = Next();
@@ -157,13 +190,28 @@ public static class BlueprintCode
                         switch (op)
                         {
                             case "arg": node.Args.Add(Next(), Value(true)); break;
+                            case "publishedOverride":
+                                var overrides = node.PublishedOverrides ?? [];
+                                overrides.Add(Next(), Next());
+                                node = node with { PublishedOverrides = overrides };
+                                break;
+                            case "when": node = node with { When = new(Next(), bool.Parse(Next())) }; break;
                             case "label": node = node with { Label = Next() }; break;
+                            case "configuration":
+                                node = node with { ExposeConfiguration = bool.Parse(Next()), ConfigurationLabel = rest.Length > 0 ? Next() : null };
+                                break;
                             case "scope": node = node with { Scope = Enum.Parse<Scope>(Next()) }; break;
                             case "variable": node = node with { Variable = Next() }; break;
                             case "preservePaths": node = node with { PreservePaths = bool.Parse(Next()) }; break;
                             case "adopt":
                                 node = node with { Adopt = JsonSerializer.Deserialize<Selection>(rest, Compact)
                                     ?? throw new InvalidDataException("Missing selector.") };
+                                rest = "";
+                                break;
+                            case "windowInput": node = node with { WindowInput = bool.Parse(Next()) }; break;
+                            case "mappingExpansion":
+                                node = node with { Expansion = JsonSerializer.Deserialize<MappingExpansion>(rest, Compact)
+                                    ?? throw new InvalidDataException("Missing mapping expansion.") };
                                 rest = "";
                                 break;
                             default: throw new InvalidDataException("Unknown instruction " + op);
@@ -176,14 +224,15 @@ public static class BlueprintCode
             catch (Exception ex) when (ex is JsonException or ArgumentException or FormatException or InvalidDataException or OverflowException)
             { throw new InvalidDataException($"Line {i + 1} — {ex.Message}", ex); }
         }
-        copy.Functions[function] = graph with { Category = old.Category, InputGroups = inputs.Count == 0 ? null : inputs,
+        copy.Functions[function] = graph with { Category = old.Category, PublishedInputs = defaults.Count == 0 ? null : defaults, InputGroups = inputs.Count == 0 ? null : inputs,
             OutputGroups = outputs.Count == 0 ? null : outputs,
-            Layout = old.Layout?.Where(p => p.Key is "in" or "out" || graph.Nodes.ContainsKey(p.Key)).ToDictionary() };
+            Layout = old.Layout?.Where(p => p.Key is "in" or "out" or "$published" || graph.Nodes.ContainsKey(p.Key)).ToDictionary() };
         var result = SubgraphProgram.Parse(copy.ToJson());
         graph = result.Functions[function];
         if (graph.PortTooltips is { } tips)
         {
-            var ports = graph.Inputs.Keys.Select(k => "in." + k).Concat(graph.Outputs.Keys.Select(k => "out." + k));
+            var ports = graph.Inputs.Keys.Concat(inputs.Keys).Select(k => "in." + k)
+                .Concat(graph.Outputs.Keys.Concat(outputs.Keys).Select(k => "out." + k));
             foreach (var removed in tips.Keys.Except(ports).ToArray()) tips.Remove(removed);
             if (tips.Count == 0) graph = graph with { PortTooltips = null };
         }
@@ -214,6 +263,13 @@ public static class BlueprintCode
         {
             try
             {
+                if (MappingExpansion.IsPort(w.From) || MappingExpansion.IsPort(w.To))
+                {
+                    if (MappingExpansion.Find(graph, false) is not { } mapping || w.From != MappingExpansion.Input ||
+                        w.To != mapping.Key + ".in." + MappingExpansion.Port || !seen.Add(w.To))
+                        throw new InvalidDataException("Connect the typed mapping input to Expand Mapping.");
+                    continue;
+                }
                 if (!(w.From.StartsWith("in.", StringComparison.Ordinal) || w.From.Contains(".out.", StringComparison.Ordinal)) ||
                     !(w.To.StartsWith("out.", StringComparison.Ordinal) || w.To.Contains(".in.", StringComparison.Ordinal)))
                     throw new InvalidDataException("A wire must start at a source and end at a destination.");
@@ -223,6 +279,7 @@ public static class BlueprintCode
             catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException)
             { throw new InvalidDataException($"Unknown endpoint in {w.From} → {w.To}.", ex); }
         }
+        _ = MappingExpansion.Lower(result, graph);
         return result;
     }
 }

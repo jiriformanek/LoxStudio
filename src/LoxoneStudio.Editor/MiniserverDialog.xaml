@@ -106,6 +106,9 @@
     </Border>
     <DockPanel Grid.Row="2" Margin="0,16,0,0" LastChildFill="False">
       <Button x:Name="Dismiss" Click="DismissClick" Content="Close" Padding="14,7" Background="#303846"/>
+      <Button x:Name="Restart" Click="RestartClick" Content="Restart Miniserver…" IsEnabled="False"
+          Margin="10,0,0,0" Padding="12,7" Background="#3D3130" Foreground="#FFCD92"
+          ToolTip="Restart the Miniserver and activate a staged program. Requires confirmation."/>
       <Button x:Name="Send" Click="SendClick" Content="Upload program…" DockPanel.Dock="Right"
           IsEnabled="False" Background="#69E6C6" Foreground="#112D28" FontWeight="SemiBold" Padding="16,7"/>
       <Button x:Name="LoadCopy" Click="LoadClick" Content="Load server copy…" DockPanel.Dock="Right"

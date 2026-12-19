@@ -25,6 +25,13 @@ internal static class RoomSections
 
     private static string? Seed(PageBlock block, string? sourcePurpose, SubgraphProgram program, ProjectIndex index)
     {
+        if (block.Asset != null) return block.Asset.Kind switch
+        {
+            "Buttons" or RoomAsset.Motion or RoomAsset.Published or RoomAsset.Mapping => Purpose(Words(block.Title)) ?? sourcePurpose,
+            RoomAsset.Temperature => "Heat",
+            "Audio" or "Lights" or "Heat" => block.Asset.Kind,
+            _ => "Shades"
+        };
         if (block.Call != null)
         {
             var category = program.Functions[block.Call.Name].Category ?? "";
@@ -41,7 +48,7 @@ internal static class RoomSections
         return Purpose(Words(block.Title)) ?? sourcePurpose;
     }
 
-    private static string? Controller(string type) => type switch
+    internal static string? Controller(string type) => type switch
     {
         "AutoJalousie" or "CentralShade" or "Jalousie" => "Shades",
         "LightController" or "LightController2" or "Dimmer" or "CentralLight" => "Lights",

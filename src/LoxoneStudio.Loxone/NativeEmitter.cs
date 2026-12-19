@@ -15,6 +15,8 @@ internal static class NativeEmitter
         var objects = page.Elements("C").ToLookup(o => Attribute(o, "Type"));
         claimed ??= [];
         var sources = new Dictionary<string, XElement>();
+        foreach (var (name, pin) in graph.PublishedDrivers)
+            sources.Add("root.in." + name, new XElement("Co", new XAttribute("U", pin)));
         foreach (var (path, external) in graph.External)
         {
             var pages = index.Pages.Where(p => p.Title == external.Writer.Page).ToArray();
@@ -69,7 +71,7 @@ internal static class NativeEmitter
                     throw new InvalidDataException($"Conflicting generated identity for {block.Path}.");
                 prior = stable;
             }
-            else if (spec.Imported || block.Adopt != null && adoptExisting)
+            else if (spec.Imported && !block.CreateConfigurable || block.Adopt != null && (adoptExisting || block.Adopt.Id != null || block.Adopt.Title != null))
             {
                 var selector = block.Adopt;
                 var candidates = objects[block.NativeType].Where(o =>
@@ -88,7 +90,9 @@ internal static class NativeEmitter
             else if (block.Adopt is { Id: not null } or { Title: not null })
                 throw new InvalidDataException($"Missing selected block {block.Path} on {call.Page}.");
 
-            var node = prior ?? Create(spec, Id, position);
+            var node = prior ?? (block.CreateConfigurable ? CreateConfigurable(spec, Id, position, page) : Create(spec, Id, position));
+            if (block.DigitalTimer && (string?)node.Attribute("Analog") == "true")
+                throw new InvalidDataException("A digital weekly timer needs a digital Config schedule.");
             observeBlock?.Invoke(block.Path, Attribute(node, "U"));
             if (block.NativeType == "Memory" && (string?)node.Attribute("Tp") != "0")
                 throw new InvalidDataException("Only a digital Memory block can store a Boolean signal.");
@@ -99,7 +103,7 @@ internal static class NativeEmitter
             foreach (var (key, value) in block.Settings)
             {
                 var pin = Pin(node, key);
-                if (block.NativeType == "AutoJalousie" && pin.Elements("In").Any())
+                if (NativeProperties.Setting(block.NativeType, key) != null && pin.Elements("In").Any())
                     throw new InvalidDataException($"{key} on {call.Page} is wired in Config.");
                 if (prior != null) readSetting?.Invoke(block, key, pin);
                 if (key == "Remanence") pin.SetAttributeValue("Inv", value.GetBoolean() ? "true" : null);
@@ -188,6 +192,61 @@ internal static class NativeEmitter
             pin.SetAttributeValue("Nc", count == 0 ? null : count);
             foreach (var id in ids) pin.Add(new XElement("In", new XAttribute("Input", id)));
         }
+    }
+
+    // Format 285, controller revision 179. Keep native connector order, including
+    // OutputAPI, which isn't a scalar Blueprint pin. No borrowed visualization,
+    // room, permissions or command wiring from another group.
+    internal static XElement CreateShadingGroup(Func<string, string> id, int position)
+    {
+        string[] keys = ["InputTrigger", "InputTriggerUp", "InputTriggerDown", "EndUp", "EndDown", "Shade",
+            "AutoShade", "EnAutoShade", "ReactAutoShade", "Safety", "Stop", "ManualPosition",
+            "ManualLamelle", "Gesture", "InputDisable", "OutOpen", "OutClose", "OutputAPI"];
+        var item = Create(Primitive.Get("CentralShade") with { Keys = keys }, id, position);
+        item.SetAttributeValue("Px2", (int)item.Attribute("Px")! + 2688);
+        item.SetAttributeValue("Py2", (int)item.Attribute("Py")! + 2808);
+        item.SetAttributeValue("SpStates", id("state1") + "," + id("state2"));
+        item.Add(new XElement("IoData"), new XElement("Display", new XAttribute("Unit", "<v.1>")),
+            new XElement("COHist", new XAttribute("TRK_NE", 0), new XAttribute("TRK_MAX", 100)));
+        return item;
+    }
+
+    // Generate the complete format-285 Pin and calendar structure of a
+    // configurable digital schedule or app switch, with no inherited commands.
+    internal static XElement CreateConfigurable(Primitive spec, Func<string, string> id, int position, XElement page)
+    {
+        bool timer = spec.Block.Name == "DayTimer";
+        bool pulse = spec.Block.Name == "PButtonT";
+        if (!timer && !pulse && spec.Block.Name != "PushButton")
+            throw new InvalidDataException($"Cannot create configurable {spec.Block.Name}.");
+        string[] keys = timer
+            ? ["InputTrigger", "Reset", "RtD", "PulseTime", "Remanence", "Manual", "Mode", "AQ", "Qon", "Qoff", "AQm", "AQmt", "OutputAPI"]
+            : pulse ? ["InputTrigger", "Reset", "InputDisable", "Remanence", "Time", "Q", "OutputAPI"]
+            : ["InputTrigger", "On", "Reset", "InputDisable", "Remanence", "Q", "Qon", "Qoff", "OutputAPI"];
+        var item = Create(spec with { Keys = keys }, id, position);
+        item.SetAttributeValue("WF", 16384);
+        item.SetAttributeValue("Px2", (int)item.Attribute("Px")! + 2688);
+        item.SetAttributeValue("Py2", (int)item.Attribute("Py")! + (timer || pulse ? 888 : 1272));
+        if (!pulse)
+            item.SetAttributeValue("SpStates", string.Join(",", Enumerable.Range(0, timer ? 2 : 3).Select(n => id("state" + n))));
+        if (timer)
+        {
+            item.SetAttributeValue("UserModes", 0);
+            item.SetAttributeValue("Modes", string.Join(",", Enumerable.Range(4, 7).Select(day =>
+                $"00000000-0000-{day:x4}-1500000000000000")));
+            item.SetAttributeValue("On", "");
+            item.SetAttributeValue("Off", "");
+        }
+        Pin(item, "Remanence").SetAttributeValue("Inv", "true");
+        var presentation = page.Elements("C").FirstOrDefault(n => (string?)n.Attribute("Type") == "HeatIRoomController2")?.Element("IoData")
+            ?? page.Element("IoData");
+        var io = new XElement("IoData", new XAttribute("Visu", "true"));
+        foreach (string key in new[] { "Pr", "Cr", "Ugr", "Ugx" })
+            if (presentation?.Attribute(key) is { } value) io.Add(new XAttribute(value));
+        item.Add(io);
+        if (pulse) item.Add(new XElement("COHist", new XAttribute("TRK_NE", 0), new XAttribute("TRK_MAX", 100)));
+        else item.Add(new XElement("Display", new XAttribute("Unit", "<v.1>")));
+        return item;
     }
 
     internal static XElement Create(Primitive spec, Func<string, string> id, int position)

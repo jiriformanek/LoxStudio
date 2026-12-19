@@ -8,7 +8,8 @@ public static class PortGroups
 {
     internal static bool Member(Subgraph graph, bool input, string name) =>
         (input ? graph.InputGroups : graph.OutputGroups)?.Keys.Any(k =>
-            name.StartsWith(k + "__", StringComparison.Ordinal)) == true;
+            graph.GroupFields?.GetValueOrDefault((input ? "in." : "out.") + k) is { } fields
+                ? fields.Contains(name) : name.StartsWith(k + "__", StringComparison.Ordinal)) == true;
 
     public static string Display(string name) => System.Text.RegularExpressions.Regex.Replace(name, @"__(\d+)(?=__|$)", "[$1]").Replace("__", ".");
 
@@ -42,7 +43,7 @@ public static class PortGroups
                     throw new InvalidDataException("Array length must be between 1 and 1024.");
                 for (int i = 0; i < length; i++) Add(pins, $"{name}__{i}", type[..start], depth + 1);
             }
-            else if (type is "Number" or "Boolean" or "Execution")
+            else if (type is "Number" or "Boolean" or "Text" or "Execution")
             {
                 if (!pins.TryAdd(name, Enum.Parse<SignalKind>(type)))
                     throw new InvalidDataException($"Duplicate field {name}.");
@@ -64,22 +65,31 @@ public static class PortGroups
             if (Enum.GetNames<SignalKind>().Contains(type)) throw new InvalidDataException("Reserved type name " + type);
             Add([], "test", type, 0);
         }
-        void ExpandPins(Dictionary<string, SignalKind> ports, Dictionary<string, string>? groups)
+        void ExpandPins(Subgraph graph, bool input)
         {
+            var ports = input ? graph.Inputs : graph.Outputs;
+            var groups = input ? graph.InputGroups : graph.OutputGroups;
             if (groups == null) return;
             foreach (var (name, type) in groups)
             {
                 Identifier(name);
-                if (type is "Number" or "Boolean" or "Execution" ||
+                if (type is "Number" or "Boolean" or "Text" or "Execution" ||
                     ports.Keys.Any(k => k == name || k.StartsWith(name + "__", StringComparison.Ordinal)))
                     throw new InvalidDataException($"Invalid or conflicting port group '{name}'.");
-                Add(ports, name, type, 0);
+                if (ReferencePort.BuiltIn(type) && program.Types?.ContainsKey(type) != true)
+                {
+                    if (type == "Window" && (!input || groups.Values.Count(v => v == type) > 1))
+                        throw new InvalidDataException("A function accepts one Window input.");
+                    var port = ReferencePort.Create(graph, input, name, type);
+                    foreach (var field in port.Fields) Add(ports, field, ReferencePort.FieldKind(type).ToString(), 0);
+                }
+                else Add(ports, name, type, 0);
             }
         }
         foreach (var graph in program.Functions.Values)
         {
-            ExpandPins(graph.Inputs, graph.InputGroups);
-            ExpandPins(graph.Outputs, graph.OutputGroups);
+            ExpandPins(graph, true);
+            ExpandPins(graph, false);
         }
         return program;
     }

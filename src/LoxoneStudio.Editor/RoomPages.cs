@@ -77,7 +77,8 @@ public partial class MainWindow
             var names = pages.SelectMany(e => e.Calls.Select(i => doc.Program.Instances[i].Function)
                 .Concat(doc.Program.Pages?.GetValueOrDefault(e.Id!)?.Nodes.Values.Select(n => n.Call).OfType<string>() ?? [])).ToArray();
             if (MappedOnly.IsChecked == true && names.Length == 0) continue;
-            if (!Match(room.Name) && !pages.Any(e => Match(e.Title)) && !names.Any(Match) && !room.Sections.Values.Any(Match)) continue;
+            if (!Match(room.Name) && !pages.Any(e => Match(e.Title)) && !names.Any(Match) && !room.Sections.Values.Any(Match)
+                && room.Items?.Any(item => Match(item.Name)) != true) continue;
             visible++;
             bool current = room.Id == roomKey;
             var button = Btn(PageList, "", () => OpenRoom(room), bg: current ? "25443F" : "00111111",
@@ -121,6 +122,7 @@ public partial class MainWindow
     internal void OpenRoom(StudioPage room, string? source = null)
     {
         Flush();
+        CaptureEditorTab();
         var first = entries.FirstOrDefault(e => e.Id != null && e.Id == source && room.Sections.ContainsKey(e.Id)) ??
             entries.FirstOrDefault(e => e.Id != null && room.Sections.ContainsKey(e.Id)) ??
             throw new InvalidDataException("This Studio page has no available Config pages. Edit Page mapping.");

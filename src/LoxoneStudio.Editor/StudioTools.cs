@@ -31,6 +31,7 @@ public partial class MainWindow
         Option("Sync hardware…", SyncHardware);
         Option("Function code     Ctrl+E", CodePanel);
         Option("Data types…", TypePanel);
+        Option("Window tables…", () => EditWindowTables());
         Option("Test scenarios     Ctrl+T", TestPanel);
         Option("Optimization…", OptimizePanel);
         Option("Simulate offline…", Simulate);

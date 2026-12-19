@@ -37,7 +37,7 @@ public partial class MainWindow : Window
         InitExplorer();
         foreach (var canvas in new[] { Surface, NativeSurface })
             canvas.MoveConnector = (wire, setting) => Safe(() => UpdateConnector(canvas, wire, setting));
-        CreateFunction.Click += (_, _) => Safe(() => { Edit(doc.NewFunction, true); Surface.Fit(); });
+        CreateFunction.Click += (_, _) => Safe(() => { CaptureEditorTab(); Edit(doc.NewFunction, true); Surface.Fit(); });
         FunctionProperties.Click += (_, _) => Safe(() => Pick(null));
         FunctionLayout.Click += (_, _) => Safe(ArrangeGraph);
         Button Tool(string name, string icon, Action click, string tip) =>
@@ -52,6 +52,8 @@ public partial class MainWindow : Window
         projectButton = Btn(Actions, "Load project", () => LoadProject(), Mint, "25333D", "\uE968",
             "Load a Loxone Config project for hardware bindings");
         projectButton.Margin = new(0, 0, 10, 0);
+        Btn(Actions, "App preview", ShowAppPreview, Mint, "25333D", "\uE8EA",
+            "Preview the app from this Blueprint without connecting to a Miniserver").Margin = new(0, 0, 9, 0);
         Btn(Actions, "Compile", Compile, "112D28", Mint, "\uE768", "Export a new Loxone project");
         ConnectionBar.Settings.Click += (_, _) => Safe(() =>
         {
@@ -66,7 +68,12 @@ public partial class MainWindow : Window
         Server.Dismissed = () => Safe(CloseConnection);
         Server.Started = BeginLive;
         Server.Update = Monitor.Enqueue;
+        Server.LiveIo = Monitor.IoQueries;
         Server.Ended = EndLive;
+        FunctionLiveInstance.SelectionChanged += (_, _) =>
+        {
+            if (monitoring && !fillingLiveInstances) ShowFunctionLive(FunctionLiveInstance.SelectedItem as LiveFunctionInstance);
+        };
         CancelLive.Click += (_, _) => Server.StopLive();
         Server.Connecting = connecting =>
         {
@@ -84,6 +91,7 @@ public partial class MainWindow : Window
         Btn(ViewTools, "Fit", Surface.Fit, icon: "\uE9A6", tip: "Fit graph  F");
         Surface.Commit = action => Safe(() => Edit(action));
         Surface.Select = id => Safe(() => Pick(id, wire: Surface.SelectedTarget));
+        Surface.InspectFunctionGroup = Details;
         Surface.OpenCall = id => Safe(() => Switch(id));
         Surface.Hint = s => Say(s);
         Instances.Click += (_, _) => Safe(() =>
@@ -208,6 +216,7 @@ public partial class MainWindow : Window
 
     private void LoadProgram(SubgraphProgram program, string? path)
     {
+        ResetEditorTabs();
         doc = new(program);
         file = path;
         browsing = path != null && doc.Program.Instances.Count != 0;
@@ -344,8 +353,14 @@ public partial class MainWindow : Window
         ConnectionLayer.Visibility = Visibility.Collapsed;
         Toolbar.IsEnabled = Workspace.IsEnabled = true;
         Server.ShowStatus(ConnectionBar, false);
-        if (Server.DownloadPath != null) LoadProject(Server.DownloadPath);
-        if (Server.UploadStatus != null) Say(Server.UploadStatus, Mint);
+        if (Server.DownloadPath != null) CompleteServerDownload(Server.DownloadPath);
+        if (Server.CompletionStatus != null) Say(Server.CompletionStatus, Mint);
+    }
+
+    internal void CompleteServerDownload(string path)
+    {
+        if (original == null) LoadProject(path);
+        else Say($"Saved server copy at {path}   ·   Current workspace is still open.", Mint);
     }
 
     private void SetLiveMode(bool enabled)
@@ -370,27 +385,18 @@ public partial class MainWindow : Window
     {
         Monitor.UseRevision(doc, original, doc.Revision);
         if (nativePage != null && NativeSurface.DisplayedScene is { } scene)
+        {
+            FunctionLiveInstance.Visibility = Visibility.Collapsed;
             Monitor.ShowPage(NativeSurface, $"page/{nativePage.Id}/{NativeSurface.PageEditable}/{roomKey}",
-                published => LivePanel.OnPage(scene, published));
-        else
-            Monitor.ShowPage(Surface, $"instance/{focusedCall}/{doc.Active}", published =>
-            {
-                if (focusedCall >= 0 && original != null)
-                {
-                    try
-                    {
-                        var expanded = SubgraphCompiler.Preview(doc.Program)[focusedCall];
-                        return new LiveBindings(original, doc.Program, expanded, published);
-                    }
-                    catch (InvalidDataException) { /* Unfinished edits can temporarily prevent compilation. */ }
-                }
-                return new LiveBindings(doc.Graph.Wires.Select(w => (w.From, w.To)), []);
-            });
+                published => LivePanel.OnPage(scene, published, doc.Program, Monitor.Catalog), doc.Program);
+        }
+        else RefreshFunctionLive();
     }
 
     internal void EndLive(string message)
     {
         Monitor.ClearSession();
+        FunctionLiveInstance.Visibility = Visibility.Collapsed;
         SetLiveMode(false);
         ConnectionBar.Notify(message, message != "Live stopped.");
         RefreshExplorer();
@@ -590,9 +596,10 @@ public partial class MainWindow : Window
     private void Switch(string function)
     {
         Flush();
-        var origin = browsing ? returnPage ?? entries.FirstOrDefault(e => e.Id != null && e.Calls.Contains(focusedCall)) : null;
+        CaptureEditorTab();
+        var origin = nativePage ?? returnPage ?? (browsing ? entries.FirstOrDefault(e => e.Id != null && e.Calls.Contains(focusedCall)) : null);
         doc.Active = function;
-        browsing = origin != null;
+        browsing = false;
         Reset();
         returnPage = origin;
         RefreshExplorer();
@@ -613,13 +620,14 @@ public partial class MainWindow : Window
     private void Render(bool fit = false)
     {
         HideLibrary();
-        if (Surface.SelectedTarget != null && !doc.Graph.Wires.Any(w => w.To == Surface.SelectedTarget))
+        if (Surface.SelectedTarget != null && !doc.DisplayWires.Any(w => w.To == Surface.SelectedTarget))
             Surface.SelectedTarget = null;
         UpdateTitle();
         Trail.Text = "Blueprints    /    " + doc.Active;
-        Counts.Text = $"{doc.Graph.Nodes.Count} blocks    ·    {doc.Graph.Wires.Count} wires";
+        Counts.Text = $"{doc.Graph.Nodes.Count} blocks    ·    {doc.DisplayWires.Count} wires";
         ScheduleTests();
-        Surface.Selected = member == null ? selected : member == Member.Input ? "in" : member == Member.Output ? "out" : null;
+        Surface.Selected = member == null ? selected : member == Member.Input ?
+            selected != null && doc.Graph.PublishedInputs?.ContainsKey(selected) == true ? "$published" : "in" : member == Member.Output ? "out" : null;
         Surface.Refresh(doc);
         BuildBrowser();
         Details();
@@ -633,7 +641,7 @@ public partial class MainWindow : Window
     {
         string key = name.Length == 0 ? "node" : char.ToLowerInvariant(name[0]) + name[1..];
         var id = BlueprintDocument.Unique(key, doc.Graph.Nodes.Keys.Append("in").Append("out"));
-        var node = call ? new Node(Call: name) : new Node(Native: name);
+        var node = (call ? new Node(Call: name) : new Node(Native: name)) with { ExposeConfiguration = false };
         if (!call)
             foreach (var (arg, spec) in Primitive.Get(name).Parameters.Where(p => p.Value.Inherit != true))
                 node.Args[arg] = spec.Default.ValueKind == JsonValueKind.Undefined ?
@@ -641,7 +649,17 @@ public partial class MainWindow : Window
         for (int attempt = 0; attempt < 30 && doc.Graph.Layout?.Values.Any(v =>
             Math.Abs(v.X - position.X) < 20 && Math.Abs(v.Y - position.Y) < 20) == true; attempt++)
             position = new(position.X + 32, position.Y + 40);
-        Edit(() => { doc.Graph.Nodes.Add(id, node); doc.Move(id, position); });
+        Edit(() =>
+        {
+            if (name == MappingExpansion.NativeType && !call)
+            {
+                if (MappingExpansion.Find(doc.Graph, false) != null) throw new InvalidDataException("This function already has Expand Mapping.");
+                var type = MappingExpansion.InputOf(doc.Graph)?.Type ?? MappingType.All(doc.Program).Keys.First();
+                doc.Program.Functions[doc.Active] = MappingExpansion.AutoConfigure(doc.Program, doc.Graph, id, type);
+            }
+            else doc.Graph.Nodes.Add(id, node);
+            doc.Move(id, position);
+        });
         Pick(id);
     }
 
@@ -671,13 +689,23 @@ public partial class MainWindow : Window
             else Place(new(Native: name), position, []);
         }
         LibraryList.Children.Clear();
+        if (onPage)
+        {
+            HardwareMenu(position);
+            HouseIoMenu(position);
+            PublishedMenu(position);
+            RoomAssetMenu(position);
+        }
+        else if (doc.Program.PublishedSignals?.Count > 0) PublishedMenu(position, false);
         void Item(string name, bool call)
         {
             var item = Btn(LibraryList, call ? name : BlockNames.Display(name), () => Insert(name, call),
                 call ? "C6AAFF" : "D6E4F9", icon: call ? "\uE8F1" : "\uECAA");
             item.HorizontalContentAlignment = HorizontalAlignment.Left;
             item.Tag = call ? name + " " + doc.Program.Functions[name].Category : BlockNames.Search(name);
-            if (!call && BlockNames.Display(name) != name) item.ToolTip = "Config · " + name;
+            if (!call && Primitive.IsChoice(name)) item.ToolTip = name == "IfNumberEquals" ?
+                "Choose a signal by comparing numeric parameters at compile time." : "Choose a signal with a Boolean parameter at compile time.";
+            else if (!call && BlockNames.Display(name) != name) item.ToolTip = "Config · " + name;
         }
 
         foreach (var category in FunctionGroups(onPage ? null : doc.Active))
@@ -685,18 +713,23 @@ public partial class MainWindow : Window
             Heading(LibraryList, category.Key.Length == 0 ? "Call function" : "Call · " + category.Key);
             foreach (var name in category) Item(name, true);
         }
-        if (onPage && !doc.Program.Functions.ContainsKey(RoomShadeTemplate))
+        if (onPage && RoomTemplates.Keys.Any(k => !doc.Program.Functions.ContainsKey(k)))
         {
             Heading(LibraryList, "Templates");
-            var template = Btn(LibraryList, RoomShadeTemplate, () => Insert(RoomShadeTemplate, true),
-                "C6AAFF", icon: "\uE8F1", tip: "Two buttons and two motor outputs. Uses an existing Automatic Shading controller.");
-            template.HorizontalContentAlignment = HorizontalAlignment.Left;
-            template.Tag = RoomShadeTemplate + " Shading blinds";
+            foreach (var key in RoomTemplates.Keys.Except(doc.Program.Functions.Keys))
+            {
+                var template = Btn(LibraryList, key, () => Insert(key, true), "C6AAFF", icon: "\uE8F1", tip: RoomTemplates[key].Tip);
+                template.HorizontalContentAlignment = HorizontalAlignment.Left;
+                template.Tag = key + " " + RoomTemplates[key].Keywords;
+            }
         }
         if (!onPage)
         {
+            Heading(LibraryList, "Compile time");
+            foreach (var name in Primitive.Names.Where(Primitive.IsChoice)) Item(name, false);
+            Item(MappingExpansion.NativeType, false);
             Heading(LibraryList, "Flow and variables");
-            foreach (var name in Primitive.Names.Where(Primitive.IsStudio).Order()) Item(name, false);
+            foreach (var name in Primitive.Names.Where(n => Primitive.IsStudio(n) && !Primitive.IsChoice(n) && n != MappingExpansion.NativeType).Order()) Item(name, false);
         }
         Heading(LibraryList, "Native blocks");
         foreach (var name in Primitive.Names.Where(n => onPage ? PageCompiler.Creatable(n) : !Primitive.IsStudio(n)).OrderBy(BlockNames.Display))
@@ -706,6 +739,7 @@ public partial class MainWindow : Window
             canvas.Margin.Top + Math.Clamp(p.Y, 0, Math.Max(0, canvas.ActualHeight - Library.MaxHeight)), 0, 0);
         Library.Visibility = Visibility.Visible;
         NodeSearch.Text = "";
+        FilterLibrary();
         NodeScroll.ScrollToTop();
         NodeSearch.Focus();
     }

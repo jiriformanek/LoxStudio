@@ -2,7 +2,7 @@
   xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
   xmlns:local="clr-namespace:LoxoneStudio.Editor"
-  Title="LoxoneStudio" Width="1536" Height="958" MinWidth="1000" MinHeight="670"
+  Title="LoxoneStudio" Icon="Assets/LoxoneStudio.ico" Width="1536" Height="958" MinWidth="1000" MinHeight="670"
   WindowStartupLocation="CenterScreen" Background="#181C24" Foreground="#E8EEF6"
   FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True">
   <Grid>
@@ -46,7 +46,8 @@
       <Grid x:Name="BottomDock" Grid.Column="1" Grid.Row="2" Margin="0,6,0,0"/>
       <Border x:Name="ExplorerPane">
         <DockPanel>
-          <UniformGrid DockPanel.Dock="Top" Columns="2" Margin="9,8,9,7">
+          <UniformGrid DockPanel.Dock="Top" Columns="3" Margin="9,8,9,7">
+            <Button x:Name="HouseTab" Content="House" Margin="0,0,5,0" ToolTip="Rooms, windows, lights, heat and audio"/>
             <Button x:Name="PagesTab" Content="Pages" Margin="0,0,3,0" ToolTip="Browse the whole project   Ctrl+P"/>
             <Button x:Name="FunctionsTab" Content="Functions" Margin="3,0,0,0"/>
           </UniformGrid>
@@ -100,7 +101,13 @@
           <StackPanel x:Name="Browser" Margin="10,0,10,20"/>
         </ScrollViewer>
       </DockPanel>
-      <Grid Grid.Column="1" Grid.Row="1">
+      <DockPanel Grid.Column="1" Grid.Row="1">
+        <Border DockPanel.Dock="Top" Background="#141922" BorderBrush="#303540" BorderThickness="0,0,0,1" Height="36">
+          <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="MainTabs" Orientation="Horizontal" Margin="5,3,5,0"/>
+          </ScrollViewer>
+        </Border>
+      <Grid>
         <Grid.RowDefinitions>
           <RowDefinition Height="47"/>
           <RowDefinition Height="*"/>
@@ -111,6 +118,11 @@
             <Button x:Name="FunctionLayout" DockPanel.Dock="Right" Content="Auto layout" Background="#28333F" Margin="0,0,8,0" VerticalAlignment="Center" ToolTip="Align nodes and reduce wire crossings    Ctrl+L"/>
             <Button x:Name="Instances" Content="Instances" Background="#252D39" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="Manage pages, hardware and parameter overrides for this function"/>
             <Button Content="Studio  ▾" Click="OpenStudio" Background="#263C3B" Foreground="#73ECD0" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="Extract a function, find patterns, simulate or review compilation"/>
+            <ComboBox x:Name="FunctionLiveInstance" DockPanel.Dock="Right" Width="260" Margin="0,0,8,0"
+                VerticalAlignment="Center" Visibility="Collapsed" DisplayMemberPath="Label" Style="{StaticResource HousePicker}"
+                AutomationProperties.Name="Live function instance"/>
+            <TextBlock x:Name="FunctionLiveLabel" DockPanel.Dock="Right" Text="Live instance" Foreground="#72E3C5"
+                VerticalAlignment="Center" Margin="0,0,8,0" Visibility="{Binding Visibility, ElementName=FunctionLiveInstance}"/>
             <TextBlock x:Name="Trail" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
           </DockPanel>
         </Border>
@@ -139,6 +151,8 @@
             <Button x:Name="AddPageBlock" DockPanel.Dock="Right" Content="＋ Add node" Foreground="#74E5C7"
               Background="#263C3B" Margin="0,0,8,0" VerticalAlignment="Center"/>
             <Button x:Name="PageLayout" DockPanel.Dock="Right" Content="Auto layout" Background="#28333F" Margin="0,0,8,0" VerticalAlignment="Center" ToolTip="Align nodes and reduce wire crossings    Ctrl+L"/>
+            <Button x:Name="PinView" DockPanel.Dock="Right" Content="Individual pins" Foreground="#A6D8FF" Background="#28333F" Margin="0,0,8,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+            <Button x:Name="SketchRoom" DockPanel.Dock="Right" Content="Room layout" Foreground="#74E5C7" Background="#263C3B" Margin="0,0,8,0" VerticalAlignment="Center" ToolTip="Draw a north-up room and place windows, lights and buttons"/>
             <Button x:Name="BackToBP" DockPanel.Dock="Right" Content="Open Blueprint" Foreground="#74E5C7"
               Background="#263C3B" Margin="0,0,8,0" VerticalAlignment="Center"/>
             <TextBlock x:Name="NativeTitle" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
@@ -171,6 +185,7 @@
           </DockPanel>
         </Border>
       </Grid>
+      </DockPanel>
       <Border x:Name="DetailsPane">
       <ScrollViewer x:Name="InspectorScroll" VerticalScrollBarVisibility="Auto">
         <StackPanel x:Name="Inspector" Margin="16,8,16,24"/>

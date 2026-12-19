@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -15,11 +16,16 @@ internal sealed class LiveCertificateException(string message, string fingerprin
     internal string Fingerprint { get; } = fingerprint;
 }
 
-// Loxone "Communicating with the Miniserver" 17.3. The only outgoing
-// commands are sign-in, structure, state subscription and keepalive.
+internal sealed class RestartUnconfirmedException(Exception cause) : IOException(
+    "The Miniserver did not confirm the restart. Wait for it to return before trying again.", cause);
+
+// Loxone "Communicating with the Miniserver" 17.3. Live is read-only.
+// A restart uses a separate, authenticated connection and verifies the serial.
 internal static class LiveConnection
 {
     private const int Limit = 16 * 1024 * 1024;
+    private const int WebPermission = 0x00000002;
+    private const int SystemWebServicePermission = 0x00000100;
     private static readonly string ClientId = Guid.NewGuid().ToString("D").Remove(23, 1);
 
     // Loxone's CloudDNS certificate names the IP and serial. Use that name
@@ -35,7 +41,7 @@ internal static class LiveConnection
 
     internal static async Task Run(string host, int port, string fingerprint, string user, string password,
         string code, string serial, Action<LiveState[]> catalog, Action<Dictionary<Guid, LiveValue>> update,
-        CancellationToken token, Action? projectVerified = null)
+        CancellationToken token, Action? projectVerified = null, bool restart = false, Func<LiveIoQuery[]>? ioQueries = null)
     {
         if (Uri.CheckHostName(host) is not (UriHostNameType.Dns or UriHostNameType.IPv4) || port is < 1 or > 65535)
             throw new InvalidDataException("Enter a host name or IPv4 address and a valid Live port.");
@@ -102,12 +108,16 @@ internal static class LiveConnection
                 _ => $"Could not open a secure WebSocket on port {port}. Check the Miniserver HTTPS settings."
             }, ex);
         }
-        await Monitor(socket, user, password, code, serial, catalog, update, token, commands, projectVerified);
+        await Monitor(socket, user, password, code, serial, catalog, update, token, commands, projectVerified, restart, ioQueries);
     }
+
+    internal static Task Restart(string host, int port, string fingerprint, string user, string password,
+        string code, string serial, CancellationToken token, Action? projectVerified = null) =>
+        Run(host, port, fingerprint, user, password, code, serial, _ => { }, _ => { }, token, projectVerified, restart: true);
 
     internal static async Task Monitor(WebSocket socket, string user, string password, string code, string serial,
         Action<LiveState[]> catalog, Action<Dictionary<Guid, LiveValue>> update, CancellationToken token,
-        Gen1Commands? commands = null, Action? projectVerified = null)
+        Gen1Commands? commands = null, Action? projectVerified = null, bool restart = false, Func<LiveIoQuery[]>? ioQueries = null)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         lifetime.CancelAfter(TimeSpan.FromSeconds(45));
@@ -135,9 +145,15 @@ internal static class LiveConnection
         string name = Uri.EscapeDataString(user);
         var challenge = await Login("jdev/sys/getkey2/" + name);
         string proof = Proof(challenge, user, password, code, out string otp);
-        var auth = await Login($"jdev/sys/getjwt/{proof}/{name}/2/{ClientId}/LoxoneStudio{otp}");
+        // The ordinary web session grants visualization access. Request the
+        // additional system web-service right only for an explicit restart.
+        int permission = WebPermission | (restart ? SystemWebServicePermission : 0);
+        var auth = await Login($"jdev/sys/getjwt/{proof}/{name}/{permission}/{ClientId}/LoxoneStudio{otp}");
         if (!auth.TryGetProperty("token", out var jwt) || string.IsNullOrEmpty(jwt.GetString()))
             throw new InvalidDataException("The Miniserver did not grant a web session.");
+        if (restart && auth.TryGetProperty("tokenRights", out var rights) &&
+            (!long.TryParse(rights.ToString(), out long granted) || (granted & SystemWebServicePermission) == 0))
+            throw new InvalidDataException("The Miniserver signed in but did not grant the requested system-level web-service permission. Check this user's permissions in Loxone Config.");
         // Acquiring a web token authenticates this socket. No token is persisted.
         // Like Loxone's lxcommunicator, request the file directly on the
         // authenticated socket. Gen 1 can return a command reply for an enc/ wrapper.
@@ -145,15 +161,64 @@ internal static class LiveConnection
         var states = LiveStates.Catalog(structure, serial);
         ct.ThrowIfCancellationRequested();
         projectVerified?.Invoke();
+        if (restart)
+        {
+            // https://www.loxone.com/enen/kb/web-services/ (System Control)
+            const string reboot = "jdev/sys/reboot";
+            int result;
+            try
+            {
+                var reply = await Request(commands == null ? reboot : commands.EncryptLogin(reboot));
+                if (commands != null) reply = commands.Decrypt(reply);
+                using var json = JsonDocument.Parse(reply);
+                result = ResponseCode(json.RootElement.GetProperty("LL"));
+            }
+            catch (Exception ex) when (ex is IOException or WebSocketException or OperationCanceledException or
+                InvalidDataException or JsonException or KeyNotFoundException)
+            { throw new RestartUnconfirmedException(ex); }
+            if (result != 200)
+                throw new InvalidDataException(result is 401 or 403 ?
+                    "Restart refused. Use an account with system-level web-service permission." :
+                    $"The Miniserver refused the restart (code {result}).");
+            return;
+        }
         var allowed = states.Select(s => s.Id).ToHashSet();
         await Send("jdev/sps/enablebinstatusupdate");
 
+        var pending = new ConcurrentDictionary<Guid, DateTime>();
+        var refused = new ConcurrentDictionary<Guid, byte>();
         async Task Heartbeat()
         {
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(ioQueries == null ? 10000 : 200));
+            DateTime lastKeepalive = DateTime.UtcNow;
+            int next = 0;
             try
             {
-                while (await timer.WaitForNextTickAsync(ct)) await Send("keepalive");
+                while (await timer.WaitForNextTickAsync(ct))
+                {
+                    var now = DateTime.UtcNow;
+                    if (now - lastKeepalive >= TimeSpan.FromSeconds(10))
+                    {
+                        await Send("keepalive");
+                        lastKeepalive = now;
+                    }
+                    var queries = ioQueries?.Invoke() ?? [];
+                    foreach (var (id, started) in pending)
+                        if (now - started > TimeSpan.FromSeconds(3) && pending.TryRemove(id, out _))
+                        {
+                            refused.TryAdd(id, 0);
+                            update(new() { [id] = new(null) });
+                        }
+                    if (queries.Length == 0 || !pending.IsEmpty) continue;
+                    for (int n = 0; n < queries.Length; n++)
+                    {
+                        var query = queries[next % queries.Length];
+                        next = (next + 1) % queries.Length;
+                        if (refused.ContainsKey(query.Id) || !pending.TryAdd(query.Id, now)) continue;
+                        await Send(query.Command);
+                        break;
+                    }
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
             catch { lifetime.Cancel(); throw; }
@@ -168,7 +233,22 @@ internal static class LiveConnection
             {
                 var (kind, data) = await Receive(socket, ct);
                 lifetime.CancelAfter(TimeSpan.FromSeconds(30));
-                if (kind == 0) Reply(data);
+                if (kind == 0)
+                {
+                    using var json = JsonDocument.Parse(data);
+                    var ll = json.RootElement.GetProperty("LL");
+                    if (LiveIoQuery.TryReply(ll, out var id, out var value, out bool accepted))
+                    {
+                        if (pending.TryRemove(id, out _))
+                        {
+                            if (!accepted) refused.TryAdd(id, 0);
+                            update(new() { [id] = value });
+                        }
+                    }
+                    else if (!subscribed || pending.IsEmpty) Reply(data);
+                    // Some firmware returns a generic error without the I/O
+                    // UUID. Let that individual query expire without ending Live.
+                }
                 if (!subscribed && kind is 0 or 2 or 3)
                 {
                     catalog(states);

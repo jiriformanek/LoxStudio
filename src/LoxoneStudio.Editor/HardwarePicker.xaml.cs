@@ -132,7 +132,8 @@ public partial class MainWindow
             else if (current != null) panel.Children.Add(Label("Unresolved  ·  " + current.Type, "FFBF70", 12));
             button.Content = panel;
         }
-        foreach (string key in doc.Graph.Inputs.Keys) Port(key, true);
+        foreach (string key in doc.Graph.Inputs.Keys)
+            if (call.Inputs.ContainsKey(key) || !PublishedInputs.IsDefault(doc.Graph, key, call.PublishedOverrides)) Port(key, true);
         foreach (string key in doc.Graph.Outputs.Keys) Port(key, false);
     }
 

@@ -6,6 +6,8 @@ using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json;
+using LoxoneStudio.Core;
 using LoxoneStudio.Loxone;
 
 namespace LoxoneStudio.Tests;
@@ -20,6 +22,78 @@ public class LiveTests
          "controls":{"c":{"room":"r","name":"Desk","uuidAction":"11112222-3333-4444-5555666677778888","states":{"active":"12345678-9abc-def0-1122334455667788"},
            "subControls":{"s":{"name":"Lamp","states":{"levels":["11111111-2222-3333-4444555566667777"]}}}}}}
         """u8.ToArray();
+
+    [Fact]
+    public void RoomAssetsReadExactHardwareAndIndependentLightCircuits()
+    {
+        var source = NativeProject.Parse("""
+            <ControlList Version="285"><C Type="Document" U="root">
+              <C Type="DigitalIn" U="11111111-2222-3333-4444555566667777"><Co K="Q" U="deviceQ"/></C>
+              <C Type="Actor" U="relay1"><Co K="I" U="ri1"/></C>
+              <C Type="Actor" U="relay2"><Co K="I" U="ri2"/></C>
+              <C Type="Page" U="p" Title="205">
+                <C Type="InputRef" U="button" Ref="11111111-2222-3333-4444555566667777">
+                  <Co K="AI" U="bi"><In Input="deviceQ"/></Co><Co K="AQ" U="bq"/>
+                </C>
+                <C Type="AutoJalousie" U="aaaaaaaa-bbbb-cccc-ddddeeeeeeeeeeee"/>
+                <C Type="LightController2" U="bbbbbbbb-cccc-dddd-eeeeffffffffffff">
+                  <Co K="AQ1" U="light1"/><Co K="AQ2" U="light2"/>
+                </C>
+                <C Type="OutputRef" U="out1" Ref="relay1"><Co K="AI" U="oi1"><In Input="light1"/></Co></C>
+                <C Type="OutputRef" U="out2" Ref="relay2"><Co K="AI" U="oi2"><In Input="light2"/></Co></C>
+              </C>
+            </C></ControlList>
+            """u8);
+        var button = new RoomItem("Buttons", "Button") { Reference = "button", ContactCount = 2 };
+        var window = new RoomItem("Windows", "Window", "aaaaaaaa-bbbb-cccc-ddddeeeeeeeeeeee")
+            { OpenReference = "button", InvertContact = true };
+        var first = new RoomItem("Lights", "Desk") { Reference = "out1" };
+        var second = new RoomItem("Lights", "Wall") { Reference = "out2" };
+        var room = new StudioPage("room/205", "Study", new() { ["p"] = "Shades" }) { Items = [button, window, first, second] };
+        var program = new SubgraphProgram([], []) { StudioPages = [room] };
+        Guid raw = new("11111111-2222-3333-4444-555566667777");
+        Guid shade = new("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var position = Guid.NewGuid();
+        var up = Guid.NewGuid();
+        var lamp1 = Guid.NewGuid();
+        var lamp2 = Guid.NewGuid();
+        var resolver = new LiveSignalResolver(source,
+        [
+            new(position, "Shade position", shade, "position"),
+            new(up, "Shade up", shade, "up"),
+            new(lamp1, "Desk", Key: "active", Action: "bbbbbbbb-cccc-dddd-eeeeffffffffffff/AI1", Type: "Switch"),
+            new(lamp2, "Wall", Key: "active", Action: "bbbbbbbb-cccc-dddd-eeeeffffffffffff/AI2", Type: "Switch")
+        ]);
+        Dictionary<Guid, LiveValue> readings = new() { [raw] = new(1), [position] = new(.75), [up] = new(0), [lamp1] = new(1), [lamp2] = new(0) };
+        RoomLiveValue Read(RoomItem item) => RoomLiveBinding.Item(program, room, item, resolver).Read(readings);
+        Assert.Equal(new bool?[] { true, null }, Read(button).Contacts);
+        Assert.False(Read(window).WindowOpen);
+        Assert.Equal(.75, Read(window).ShadePosition);
+        Assert.True(Read(first).Active);
+        Assert.False(Read(second).Active);
+        readings[raw] = new(0);
+        Assert.True(Read(window).WindowOpen);
+        Assert.False(Read(button).Contacts![0]);
+        var contactOnly = Read(window with { Block = null });
+        Assert.Equal("Window open", contactOnly.Summary);
+        Assert.Null(contactOnly.ShadePosition);
+    }
+
+    [Fact]
+    public void HardwareQueriesOnlyAcceptTheAddressedScalarStatus()
+    {
+        var query = new LiveIoQuery(Id, true);
+        Assert.Equal("jdev/sps/io/" + Uuid + "/state", query.Command);
+        using var response = JsonDocument.Parse("""{"control":"dev/sps/io/12345678-9abc-def0-1122334455667788","value":"23.5","Code":"200"}""");
+        Assert.True(LiveIoQuery.TryReply(response.RootElement, out var id, out var value, out bool accepted));
+        Assert.Equal(Id, id);
+        Assert.True(accepted);
+        Assert.Equal(23.5, value.Number);
+        using var denied = JsonDocument.Parse("""{"control":"dev/sps/io/12345678-9abc-def0-1122334455667788","Code":"403"}""");
+        Assert.True(LiveIoQuery.TryReply(denied.RootElement, out _, out value, out accepted));
+        Assert.False(accepted);
+        Assert.Null(value.Number);
+    }
 
     [Fact]
     public void CatalogChecksSerialAndIncludesSubcontrols()
@@ -190,12 +264,18 @@ public class LiveTests
     }
 
     [Theory]
-    [InlineData(true, false, 0, true)]
-    [InlineData(true, false, 1, true)]
-    [InlineData(true, false, 1, false)]
-    [InlineData(false, false, 0, true)]
-    [InlineData(true, true, 0, true)]
-    public async Task LoopbackSignInSubscriptionAndUpdates(bool gen1, bool shortBinary, int fileKind, bool textFrame)
+    [InlineData(true, false, 0, true, null)]
+    [InlineData(true, false, 1, true, null)]
+    [InlineData(true, false, 1, false, null)]
+    [InlineData(false, false, 0, true, null)]
+    [InlineData(true, true, 0, true, null)]
+    [InlineData(true, false, 1, true, "accepted")]
+    [InlineData(false, false, 0, true, "accepted")]
+    [InlineData(true, false, 1, true, "closed")]
+    [InlineData(true, false, 1, true, "refused")]
+    [InlineData(true, false, 1, true, "denied rights")]
+    [InlineData(false, false, 0, true, "wrong serial")]
+    public async Task LoopbackSignInSubscriptionAndUpdates(bool gen1, bool shortBinary, int fileKind, bool textFrame, string? restart)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var ct = timeout.Token;
@@ -208,13 +288,23 @@ public class LiveTests
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var received = new List<double?>();
+        var polled = new List<double?>();
+        var rawQuery = new LiveIoQuery(Guid.NewGuid(), true);
+        bool poll = gen1 && fileKind == 1 && textFrame && restart == null && !shortBinary;
         LiveState[]? catalog = null;
         int verified = 0;
         string pin = gen1 ? Convert.ToHexString(SHA256.HashData(key.ExportSubjectPublicKeyInfo())) :
             cert.GetCertHashString(HashAlgorithmName.SHA256);
-        var client = LiveConnection.Run("127.0.0.1", port, pin,
+        var client = restart == null ? LiveConnection.Run("127.0.0.1", port, pin,
             "test user", "private", "123456", gen1 ? Gen1Serial : Serial, states => catalog = states,
-            values => { Assert.Single(values); received.Add(values[Id].Number); }, ct,
+            values =>
+            {
+                Assert.Single(values);
+                if (values.TryGetValue(rawQuery.Id, out var raw)) polled.Add(raw.Number);
+                else received.Add(values[Id].Number);
+            }, ct,
+            projectVerified: () => Interlocked.Increment(ref verified), ioQueries: poll ? () => [rawQuery] : null) :
+            LiveConnection.Restart("127.0.0.1", port, pin, "test user", "private", "123456", gen1 ? Gen1Serial : Serial, ct,
             projectVerified: () => Interlocked.Increment(ref verified));
 
         if (gen1) await ServePublicKey(listener, key, ct, inline: true);
@@ -297,9 +387,21 @@ public class LiveTests
         var signIn = await ReadLogin();
         var pw = Convert.ToHexString(SHA256.HashData("private:salt"u8));
         string Hash(string value) => Convert.ToHexStringLower(HMACSHA256.HashData(new byte[] { 10, 11 }, Encoding.UTF8.GetBytes(value)));
-        Assert.StartsWith($"jdev/sys/getjwt/{Hash("test user:" + pw)}/test%20user/2/", signIn);
+        int permission = restart == null ? 2 : 258;
+        Assert.StartsWith($"jdev/sys/getjwt/{Hash("test user:" + pw)}/test%20user/{permission}/", signIn);
         Assert.EndsWith("/LoxoneStudio?otp=" + Hash("123456"), signIn);
-        await Respond("""{"LL":{"code":"200","value":{"token":"session"}}}"""u8.ToArray());
+        int granted = restart == "denied rights" ? 2 : permission;
+        await Respond(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            LL = new { code = "200", value = new { token = "session", tokenRights = granted } }
+        }));
+        if (restart == "denied rights")
+        {
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() => client);
+            Assert.Contains("did not grant the requested system-level", error.Message);
+            Assert.Equal(0, Volatile.Read(ref verified));
+            return;
+        }
         Assert.Equal("data/LoxAPP3.json", await Read());
         Assert.Equal(0, Volatile.Read(ref verified));
         // A 303199-byte file estimate precedes the exact header. The latter
@@ -311,7 +413,38 @@ public class LiveTests
                 .Replace("Study", "Přízemí").PadRight(80000);
             await Send(fileKind, Encoding.UTF8.GetBytes(json), announced: textFrame ? json.Length : null, asText: textFrame);
         }
+        else if (restart == "wrong serial")
+        {
+            await Send(0, Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(Structure).Replace("504f94a12233", "aaaaaaaaaaaa")));
+            await Assert.ThrowsAsync<InvalidDataException>(() => client);
+            Assert.Equal(0, Volatile.Read(ref verified));
+            return;
+        }
         else await Send(0, Structure, announced: Structure.Length + 1);
+        if (restart != null)
+        {
+            Assert.Equal("jdev/sys/reboot", await ReadLogin());
+            Assert.Equal(1, Volatile.Read(ref verified));
+            if (restart == "closed")
+            {
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", ct);
+                await Assert.ThrowsAsync<RestartUnconfirmedException>(() => client);
+            }
+            else if (restart == "refused")
+            {
+                await Respond("""{"LL":{"Code":403}}"""u8.ToArray());
+                var error = await Assert.ThrowsAsync<InvalidDataException>(() => client);
+                Assert.Contains("system-level web-service permission", error.Message);
+            }
+            else
+            {
+                await Respond("""{"LL":{"Code":200}}"""u8.ToArray());
+                await client;
+            }
+            Assert.Null(catalog);
+            Assert.Empty(received);
+            return;
+        }
         Assert.Equal("jdev/sps/enablebinstatusupdate", await Read());
         Assert.Equal(1, Volatile.Read(ref verified));
         if (shortBinary)
@@ -328,11 +461,20 @@ public class LiveTests
         Convert.FromHexString("78563412BC9AF0DE1122334455667788").CopyTo(packet, 0);
         BinaryPrimitives.WriteDoubleLittleEndian(packet.AsSpan(16), 1.25);
         await Send(2, packet, estimate: gen1, emptyEnd: true);
+        if (poll)
+        {
+            string control = rawQuery.Command.Replace("jdev/", "dev/").Replace("/state", "");
+            Assert.Equal(rawQuery.Command, await Read());
+            await Send(0, JsonSerializer.SerializeToUtf8Bytes(new { LL = new { control, Code = 200, value = "1" } }));
+            Assert.Equal(rawQuery.Command, await Read());
+            await Send(0, JsonSerializer.SerializeToUtf8Bytes(new { LL = new { control, Code = 403 } }));
+        }
         await socket.SendAsync(new byte[] { 3, 6, 0, 0, 0, 0, 0, 0 }, WebSocketMessageType.Binary, true, ct);
         await Send(2, packet[..16].Concat(new byte[8]).ToArray());
         await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", ct);
         await Assert.ThrowsAsync<IOException>(() => client);
         Assert.Equal(2, catalog!.Length);
         Assert.Equal(new double?[] { 1.25, 0 }, received);
+        if (poll) Assert.Equal(new double?[] { 1, null }, polled);
     }
 }

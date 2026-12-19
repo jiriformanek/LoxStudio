@@ -1,0 +1,86 @@
+{
+  "functions": {
+    "Wall Heating": {
+      "category": "Heating",
+      "inputs": { "floorHeating": "Boolean", "boostRequest": "Boolean", "boostHoursInput": "Number" },
+      "outputs": { "boostStarted": "Boolean" },
+      "outputGroups": { "Heater": "Heating" },
+      "portTooltips": {
+        "in.floorHeating": "Actual floor-heating demand. Only required in floor-dependent mode.",
+        "in.boostRequest": "Momentary request. Press once to start timed heating and again to cancel it.",
+        "in.boostHoursInput": "Optional runtime-adjustable boost duration, in hours.",
+        "out.boostStarted": "Pulse when fast heating starts. Can drive a notification. Always off if fast heating is disabled.",
+        "out.Heater__enable": "Combined demand for the wall-heater relay. Schedule, manual override and boost are independent sources."
+      },
+      "parameters": {
+        "dependentOnFloor": { "type": "Boolean", "default": false, "caption": "Follow floor heating", "help": "When enabled, the wall-heater schedule can turn on the heater only while floor heating is running. Manual and fast heating remain independent." },
+        "enableBoost": { "type": "Boolean", "default": false, "caption": "Enable fast heating", "help": "Include the timed start/cancel circuit for the fast-heating request." },
+        "externalBoostDuration": { "type": "Boolean", "default": false, "caption": "External boost duration", "help": "Read the boost duration from an analog input in hours instead of the fixed duration below." },
+        "boostHours": { "type": "Number", "default": 2, "caption": "Fast heating duration", "unit": "h", "help": "Duration of one fast-heating cycle when using the fixed duration." },
+        "notifyOnDelayedPulse": { "type": "Boolean", "default": true, "caption": "Notify after start delay", "help": "Send the start notification with the delayed timer trigger; turn off to notify immediately on the start request." }
+      },
+      "nodes": {
+        "schedule": { "native": "DigitalDayTimer", "label": "Wall heater schedule", "exposeConfiguration": true, "configurationLabel": "Wall heating schedule" },
+        "manual": { "native": "AppSwitch", "label": "Manual wall heating", "exposeConfiguration": true, "configurationLabel": "Manual wall heating" },
+        "floorGate": { "native": "And", "label": "Schedule and floor heat", "when": { "parameter": "dependentOnFloor", "value": true } },
+        "mode": { "native": "IfElse", "label": "Floor-dependent or independent", "args": { "Condition": "$dependentOnFloor" } },
+        "normal": { "native": "Or", "label": "Scheduled or manual heat" },
+        "idle": { "native": "Not", "label": "Boost inactive", "when": { "parameter": "enableBoost", "value": true } },
+        "startGate": { "native": "And", "label": "Start boost", "when": { "parameter": "enableBoost", "value": true } },
+        "cancelGate": { "native": "And", "label": "Cancel boost", "when": { "parameter": "enableBoost", "value": true } },
+        "startDelay": { "native": "OnPulseDelay", "label": "Start pulse", "when": { "parameter": "enableBoost", "value": true }, "args": { "Delay": 0.2, "Time": 0.1 } },
+        "cancelDelay": { "native": "OnPulseDelay", "label": "Cancel pulse", "when": { "parameter": "enableBoost", "value": true }, "args": { "Delay": 0.2, "Time": 0.1 } },
+        "fixedHours": { "native": "NumberConstant", "label": "Set boost hours", "when": { "parameter": "enableBoost", "value": true }, "args": { "Value": "$boostHours" } },
+        "hours": { "native": "NumberIfElse", "label": "Select boost duration", "when": { "parameter": "enableBoost", "value": true }, "args": { "Condition": "$externalBoostDuration" } },
+        "seconds": { "native": "Mult", "label": "Hours to seconds", "when": { "parameter": "enableBoost", "value": true }, "args": { "Input2": 3600 } },
+        "boost": { "native": "Monoflop", "label": "Fast heating timer", "when": { "parameter": "enableBoost", "value": true }, "args": { "Time": 2 } },
+        "withBoost": { "native": "Or", "label": "Normal or fast heating", "when": { "parameter": "enableBoost", "value": true } },
+        "selectBoost": { "native": "IfElse", "label": "Include fast heating", "args": { "Condition": "$enableBoost" } },
+        "notificationTiming": { "native": "IfElse", "label": "Notification timing", "when": { "parameter": "enableBoost", "value": true }, "args": { "Condition": "$notifyOnDelayedPulse" } },
+        "noNotification": { "native": "Constant", "label": "No start notification", "args": { "Value": false } },
+        "notification": { "native": "IfElse", "label": "Start notification", "args": { "Condition": "$enableBoost" } }
+      },
+      "wires": [
+        { "from": "schedule.out.AQ", "to": "floorGate.in.I1" },
+        { "from": "in.floorHeating", "to": "floorGate.in.I2" },
+        { "from": "floorGate.out.Q", "to": "mode.in.Then" },
+        { "from": "schedule.out.AQ", "to": "mode.in.Else" },
+        { "from": "mode.out.Value", "to": "normal.in.I1" },
+        { "from": "manual.out.Q", "to": "normal.in.I2" },
+        { "from": "boost.out.Q", "to": "idle.in.I" },
+        { "from": "idle.out.Q", "to": "startGate.in.I2" },
+        { "from": "boost.out.Q", "to": "cancelGate.in.I2" },
+        { "from": "in.boostRequest", "to": "startGate.in.I1" },
+        { "from": "in.boostRequest", "to": "cancelGate.in.I1" },
+        { "from": "startGate.out.Q", "to": "startDelay.in.InputTrigger[0]" },
+        { "from": "cancelGate.out.Q", "to": "cancelDelay.in.InputTrigger[0]" },
+        { "from": "startDelay.out.Q", "to": "boost.in.InputTrigger" },
+        { "from": "cancelDelay.out.Q", "to": "boost.in.Reset" },
+        { "from": "in.boostHoursInput", "to": "hours.in.Then" },
+        { "from": "fixedHours.out.Value", "to": "hours.in.Else" },
+        { "from": "hours.out.Value", "to": "seconds.in.Input1" },
+        { "from": "seconds.out.AQ", "to": "boost.in.Time" },
+        { "from": "normal.out.Q", "to": "withBoost.in.I1" },
+        { "from": "boost.out.Q", "to": "withBoost.in.I2" },
+        { "from": "withBoost.out.Q", "to": "selectBoost.in.Then" },
+        { "from": "normal.out.Q", "to": "selectBoost.in.Else" },
+        { "from": "selectBoost.out.Value", "to": "out.Heater__enable" },
+        { "from": "startGate.out.Q", "to": "notificationTiming.in.Else" },
+        { "from": "startDelay.out.Q", "to": "notificationTiming.in.Then" },
+        { "from": "notificationTiming.out.Value", "to": "notification.in.Then" },
+        { "from": "noNotification.out.Value", "to": "notification.in.Else" },
+        { "from": "notification.out.Value", "to": "out.boostStarted" }
+      ],
+      "layout": {
+        "in": { "x": 0, "y": 250 }, "schedule": { "x": 260, "y": 0 }, "manual": { "x": 860, "y": 0 },
+        "floorGate": { "x": 560, "y": 80 }, "mode": { "x": 860, "y": 230 }, "normal": { "x": 1180, "y": 110 },
+        "idle": { "x": 270, "y": 590 }, "startGate": { "x": 560, "y": 400 }, "cancelGate": { "x": 560, "y": 600 },
+        "startDelay": { "x": 880, "y": 400 }, "cancelDelay": { "x": 880, "y": 600 }, "fixedHours": { "x": 270, "y": 850 },
+        "hours": { "x": 560, "y": 850 }, "seconds": { "x": 880, "y": 850 }, "boost": { "x": 1180, "y": 550 },
+        "withBoost": { "x": 1480, "y": 330 }, "selectBoost": { "x": 1780, "y": 120 },
+        "notificationTiming": { "x": 1480, "y": 720 }, "noNotification": { "x": 1480, "y": 950 }, "notification": { "x": 1780, "y": 720 }, "out": { "x": 2110, "y": 120 }
+      }
+    }
+  },
+  "instances": []
+}

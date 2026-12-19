@@ -10,6 +10,7 @@ internal sealed partial class BlueprintCanvas
     private Rect selectionBox = Rect.Empty;
     internal Action<string[]>? MovePageGroup { get; set; }
     internal Action<string[]>? InspectPageGroup { get; set; }
+    internal Action? InspectFunctionGroup { get; set; }
 
     private bool CanSelect(string id) => PageEditable || doc.Graph.Nodes.ContainsKey(id);
 
@@ -83,6 +84,7 @@ internal sealed partial class BlueprintCanvas
         else if (Selection.Count > 1)
         {
             if (PageEditable) InspectPageGroup?.Invoke(Selection.ToArray());
+            else InspectFunctionGroup?.Invoke();
             Hint($"{Selection.Count} selected   ·   Drag a block to move all   ·   Shift-click to toggle   ·   Esc to clear");
         }
         InvalidateVisual();

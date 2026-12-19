@@ -3,6 +3,62 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     StartupUri="MainWindow.xaml">
   <Application.Resources>
+    <Style x:Key="HousePicker" TargetType="ComboBox">
+      <Setter Property="Foreground" Value="#D2E1EF"/>
+      <Setter Property="MinHeight" Value="32"/>
+      <Setter Property="ItemContainerStyle">
+        <Setter.Value>
+          <Style TargetType="ComboBoxItem">
+            <Setter Property="Padding" Value="9,7"/>
+            <Setter Property="Foreground" Value="#D2E1EF"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="ComboBoxItem">
+                  <Border x:Name="Item" Padding="{TemplateBinding Padding}" Background="#242F3E">
+                    <ContentPresenter/>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsHighlighted" Value="True">
+                      <Setter TargetName="Item" Property="Background" Value="#325753"/>
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+        </Setter.Value>
+      </Setter>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBox">
+            <Grid>
+              <ToggleButton Focusable="False" ClickMode="Press" Cursor="Hand"
+                  IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType="ToggleButton">
+                    <Border Background="#253040" CornerRadius="4" BorderBrush="#394859" BorderThickness="1">
+                      <Path Data="M0 0 L4 4 8 0" Stroke="#70E4C5" StrokeThickness="1.5" HorizontalAlignment="Right"
+                            VerticalAlignment="Center" Margin="9"/>
+                    </Border>
+                  </ControlTemplate>
+                </ToggleButton.Template>
+              </ToggleButton>
+              <TextBlock Margin="9,4,27,4" IsHitTestVisible="False" VerticalAlignment="Center"
+                  TextTrimming="CharacterEllipsis" Text="{TemplateBinding Text}" ToolTip="{TemplateBinding Text}"/>
+              <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True">
+                <Border Background="#242F3E" BorderBrush="#465769" BorderThickness="1" MinWidth="{TemplateBinding ActualWidth}">
+                  <ScrollViewer MaxHeight="330" VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer>
+                </Border>
+              </Popup>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".6"/></Trigger>
+              <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="Foreground" Value="#70E4C5"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style TargetType="Button">
       <Setter Property="Background" Value="Transparent"/>
       <Setter Property="Foreground" Value="#D7DFEB"/>

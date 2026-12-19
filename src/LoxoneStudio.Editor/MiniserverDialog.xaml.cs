@@ -20,7 +20,7 @@ public partial class MiniserverDialog : UserControl
     private MiniserverProgram? snapshot;
     private IPAddress? address;
     private CancellationTokenSource? operation, live;
-    private bool staging, attached, connected;
+    private bool staging, attached, connected, restartIssued;
     private string? selectedSerial;
     private bool gen1;
     private ServerAction requested;
@@ -28,10 +28,11 @@ public partial class MiniserverDialog : UserControl
     internal Action<bool> Connecting = _ => { };
     internal bool BusyWriting => staging;
     internal string? DownloadPath { get; private set; }
-    internal string? UploadStatus { get; private set; }
+    internal string? CompletionStatus { get; private set; }
     internal Action Dismissed = () => { };
     internal Action<LiveState[]> Started = _ => { };
     internal Action<Dictionary<Guid, LiveValue>> Update = _ => { };
+    internal Func<LiveIoQuery[]> LiveIo = () => [];
     internal Action<string> Ended = _ => { };
     private Window Owner => Window.GetWindow(this);
 
@@ -99,8 +100,11 @@ public partial class MiniserverDialog : UserControl
         original = source;
         checkedSource = check;
         program = current;
-        DownloadPath = UploadStatus = null;
+        DownloadPath = CompletionStatus = null;
+        restartIssued = false;
+        LoadCopy.Content = source == null ? "Load server copy…" : "Save server copy…";
         Read.IsEnabled = Credentials.IsEnabled = Profiles.IsEnabled = Start.IsEnabled = true;
+        Restart.IsEnabled = source != null && live == null;
         string? serial = null;
         if (source != null)
         {
@@ -123,7 +127,7 @@ public partial class MiniserverDialog : UserControl
         if (snapshot != null)
         {
             LoadCopy.IsEnabled = true;
-            Send.IsEnabled = snapshot.HasArchive && snapshot.Matches(original);
+            Send.IsEnabled = snapshot.CanUploadFrom(original);
         }
         if (action == ServerAction.Live && (connected || auto))
         {
@@ -167,8 +171,9 @@ public partial class MiniserverDialog : UserControl
             Profiles.ConfirmFirstKey(Presented.Text);
             Challenge.Visibility = Visibility.Collapsed;
             Presented.Clear();
-            Say("Verified Gen 1 key selected. Choose Start Live to connect.");
-            Start.Focus();
+            Say("Verified Gen 1 key selected. Choose Start Live or Restart Miniserver to connect.");
+            if (Start.IsEnabled) Start.Focus();
+            else Restart.Focus();
             return;
         }
         if (gen1)
@@ -177,7 +182,7 @@ public partial class MiniserverDialog : UserControl
             ResetConnection();
         }
         else Fingerprint.Text = Presented.Text;
-        Say("Verified fingerprint selected. Enter the password again and choose Start Live.");
+        Say("Verified fingerprint selected. Enter the password again and choose Start Live or Restart Miniserver.");
         Password.Focus();
     }
 
@@ -218,7 +223,7 @@ public partial class MiniserverDialog : UserControl
                     if (lifetime.IsCancellationRequested) return;
                     Profiles.Connected(serial, ports.Ftp, password);
                     selectedSerial = serial;
-                })));
+                }), ioQueries: LiveIo));
         }
         catch (Exception ex)
         {
@@ -282,7 +287,7 @@ public partial class MiniserverDialog : UserControl
     {
         operation = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         staging = writing;
-        Start.IsEnabled = Profiles.IsEnabled = Credentials.IsEnabled = Read.IsEnabled = LoadCopy.IsEnabled = Send.IsEnabled = false;
+        Start.IsEnabled = Profiles.IsEnabled = Credentials.IsEnabled = Read.IsEnabled = LoadCopy.IsEnabled = Send.IsEnabled = Restart.IsEnabled = false;
         Dismiss.Content = writing ? "Close" : "Cancel";
         Dismiss.IsEnabled = !writing;
     }
@@ -292,11 +297,13 @@ public partial class MiniserverDialog : UserControl
         if (!keepAlive) operation!.Dispose();
         operation = null;
         staging = false;
-        Start.IsEnabled = Profiles.IsEnabled = Credentials.IsEnabled = Read.IsEnabled = UploadStatus == null;
+        Start.IsEnabled = Read.IsEnabled = CompletionStatus == null;
+        Profiles.IsEnabled = Credentials.IsEnabled = !restartIssued;
+        Restart.IsEnabled = original != null && live == null && !restartIssued;
         Dismiss.IsEnabled = true;
         Dismiss.Content = "Close";
-        LoadCopy.IsEnabled = snapshot != null && UploadStatus == null;
-        Send.IsEnabled = LoadCopy.IsEnabled && snapshot!.HasArchive && snapshot.Matches(original);
+        LoadCopy.IsEnabled = snapshot != null && CompletionStatus == null;
+        Send.IsEnabled = LoadCopy.IsEnabled && snapshot!.CanUploadFrom(original);
     }
 
     internal void DismissPanel()
@@ -336,12 +343,14 @@ public partial class MiniserverDialog : UserControl
             Target.Text = $"{address}:{port}    ·    Project serial {snapshot.Serial}";
             Details.Text = $"{snapshot.Name}\nConfig {snapshot.Project.Index.ConfigVersion}    ·    {snapshot.Project.Index.Pages.Count} pages";
             if (!snapshot.HasArchive)
-                Say("The latest program is a standalone .LoxCC file. You can load the server copy. Upload requires a current ZIP to preserve companion files.", "F6C98C");
+                Say("The latest program is a standalone .LoxCC file. You can save the server copy. Upload requires a current ZIP to preserve companion files.", "F6C98C");
             else if (snapshot.Matches(original))
                 Say("The loaded project matches. Upload compiles the current blueprint and saves a backup before staging.", "69E6C6");
+            else if (snapshot.CanUploadFrom(original))
+                Say("The running program differs from the original workspace source. Upload compiles the workspace, applies its edited pages to the server copy and reviews the actual changes.", "69E6C6");
             else
                 Say(original == null ? "Load the server copy to bind and validate your blueprint." :
-                    "The server copy differs. Load it and review your bindings before uploading.", "F6C98C");
+                    "This server belongs to a different project. Check the selected Miniserver and workspace.", "F6C98C");
         }
         catch (Exception ex) { snapshot = null; Say(Explanation(ex), "FF929C"); }
         finally { Ready(); }
@@ -364,7 +373,7 @@ public partial class MiniserverDialog : UserControl
 
     private void LoadClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new SaveFileDialog { Title = "Save a new private copy to load in Studio",
+        var dialog = new SaveFileDialog { Title = original == null ? "Save a new private copy to load in Studio" : "Save a private copy of the running program",
             FileName = Path.ChangeExtension(snapshot!.Name, ".Loxone"), Filter = "Loxone project (*.Loxone)|*.Loxone",
             OverwritePrompt = false };
         if (dialog.ShowDialog(Owner) != true) return;
@@ -392,12 +401,12 @@ public partial class MiniserverDialog : UserControl
             FileName = current.Name, Filter = "Miniserver backup (*.zip)|*.zip", OverwritePrompt = false };
         if (dialog.ShowDialog(Owner) != true) return;
         if (File.Exists(dialog.FileName)) { Say("Choose a new backup file.", "FF929C"); return; }
-        var pages = string.Join(", ", program.Instances.Select(i => i.Page).Distinct());
+        var pages = string.Join(", ", current.Project.CompareTo(upload.Compiled).Select(c => c.Page).Distinct());
         if (MessageBox.Show(Owner,
             $"Stage the compiled program on {address}:{Port.Text} (serial {current.Serial})?\n\n" +
-            $"Blueprint pages: {pages}\nBackup: {dialog.FileName}\n\n" +
+            $"Changed pages: {pages}\nBackup: {dialog.FileName}\n\n" +
             "This experimental upload replaces the entire program on the next restart. " +
-            "Unsaved app or user changes may be lost. Finish other edits first. Studio will not restart the server.",
+            "Unsaved app or user changes may be lost. Finish other edits first. Restart Miniserver separately when ready.",
             "Confirm Miniserver upload", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
             != MessageBoxResult.Yes) return;
 
@@ -415,9 +424,9 @@ public partial class MiniserverDialog : UserControl
                 await upload.Stage(ftp, path, token);
             }, token);
             snapshot = null;
-            UploadStatus = $"Verified upload to {target}. The program takes effect on the next restart. Backup at {path}";
-            Notification(UploadStatus, true);
-            Say(UploadStatus, "69E6C6");
+            CompletionStatus = $"Verified upload to {target}. Choose Restart Miniserver to activate the staged program. Backup at {path}";
+            Notification(CompletionStatus, true);
+            Say(CompletionStatus, "69E6C6");
         }
         catch (Exception ex)
         {
@@ -425,6 +434,71 @@ public partial class MiniserverDialog : UserControl
             Say(Explanation(ex) + (upload.RenameAttempted
                 ? " Upload unconfirmed. Check /prog/sps_new.zip before retrying or restarting."
                 : " Studio did not stage a program."), "FF929C");
+        }
+        finally { Ready(); }
+    }
+
+    private async void RestartClick(object sender, RoutedEventArgs e)
+    {
+        if (operation != null || live != null || original == null || restartIssued) return;
+        string host, user, password, code, serial, fingerprint;
+        (int Ftp, int Web) ports;
+        try
+        {
+            serial = checkedSource().MiniserverSerial();
+            SetGeneration(serial);
+            ports = Ports();
+            host = Host.Text.Trim();
+            user = User.Text;
+            password = Profiles.GetPassword();
+            code = Code.Text.Trim();
+            fingerprint = gen1 ? Gen1Key.Text : Fingerprint.Text.Trim();
+        }
+        catch (Exception ex) { Say(ex.Message, "FF929C"); return; }
+        if (MessageBox.Show(Owner,
+                $"Restart Miniserver {host} (serial {serial})?\n\n" +
+                "House automation will be temporarily interrupted. Any staged program will be activated during startup.",
+                "Confirm Miniserver restart", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+            != MessageBoxResult.Yes) return;
+
+        Code.Clear();
+        Busy(true);
+        Say("Signing in and verifying the Miniserver before restarting…");
+        try
+        {
+            var token = operation!.Token;
+            await Task.Run(() => LiveConnection.Restart(host, ports.Web, fingerprint, user, password, code, serial,
+                token, projectVerified: () => Dispatcher.Invoke(() =>
+                {
+                    selectedSerial = serial;
+                    Profiles.Connected(serial, ports.Ftp, password);
+                })));
+            restartIssued = true;
+            connected = false;
+            snapshot = null;
+            CompletionStatus = "Restart request accepted. Wait for the Miniserver to start before reconnecting.";
+            Notification(CompletionStatus, true);
+            Say(CompletionStatus, "69E6C6");
+        }
+        catch (RestartUnconfirmedException ex)
+        {
+            restartIssued = true;
+            connected = false;
+            snapshot = null;
+            CompletionStatus = ex.Message;
+            Notification(CompletionStatus, true);
+            Say(CompletionStatus, "F6C98C");
+        }
+        catch (Exception ex)
+        {
+            if (ex is LiveCertificateException certificate)
+            {
+                Certificate.IsExpanded = true;
+                Presented.Text = certificate.Fingerprint;
+                Challenge.Visibility = Visibility.Visible;
+            }
+            Say(ex is LiveCertificateException or InvalidDataException ? ex.Message :
+                "Could not reach the Miniserver for restart. Check the connection settings.", "FF929C");
         }
         finally { Ready(); }
     }

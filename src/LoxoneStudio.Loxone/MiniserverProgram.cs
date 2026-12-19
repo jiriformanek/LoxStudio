@@ -66,13 +66,20 @@ internal sealed class MiniserverProgram
     internal bool Matches(NativeProject? source) =>
         source != null && Project.ToBytes().AsSpan().SequenceEqual(source.ToBytes());
 
+    internal bool CanUploadFrom(NativeProject? source)
+    {
+        try { return HasArchive && source != null && Project.SameInstallation(source); }
+        catch (InvalidDataException) { return false; }
+    }
+
     internal Upload Prepare(NativeProject source, SubgraphProgram program)
     {
         if (!HasArchive)
             throw new InvalidDataException("Upload requires a current ZIP containing the program and its companion files.");
-        if (!Matches(source))
-            throw new InvalidDataException("Load the server copy and review the bindings before uploading.");
-        var result = SubgraphCompiler.Compile(Project, program).Project;
+        if (!CanUploadFrom(source))
+            throw new InvalidDataException("The server program belongs to a different project. Check the workspace and the Miniserver.");
+        var desired = SubgraphCompiler.Compile(source, program).Project;
+        var result = Matches(source) ? desired : Project.ApplyDeployment(source, desired, program);
         var compiled = result.ToBytes();
         if (compiled.AsSpan().SequenceEqual(Project.ToBytes()))
             throw new InvalidDataException("The server already has this program.");

@@ -7,21 +7,35 @@ namespace LoxoneStudio.Editor;
 
 internal sealed record PagePort(string Block, string Name, bool Output, string Address, string[] Pins)
 {
+    internal string? HardwareName { get; set; }
+    internal PublishedSignal? Publication { get; set; }
+    internal string? PublicationId { get; set; }
+    internal string DisplayName => Publication == null ? Name :
+        (Publication.AvailableInBlueprint ? "↗ " : "Disabled · ") +
+        (Publication.Output == null ? Publication.Name : Name + " · " + Publication.Name);
+    internal PagePort[]? Members { get; init; }
+    internal string? ReferenceType { get; init; }
     internal string Path => Block + (Output ? ".out." : ".in.") + Address;
 }
 internal sealed record PageBlock(string Id, string Title, string Type, PageFunction? Call, NodePosition At)
 {
+    public RoomAsset? Asset { get; init; }
+    public bool IsGlobal { get; init; }
     public List<PagePort> Ports { get; } = [];
 }
 
-internal sealed class PageScene
+internal sealed partial class PageScene
 {
     internal Dictionary<string, PageBlock> Blocks { get; } = [];
     internal Dictionary<string, PagePort> Ports { get; } = [];
     internal List<Wire> Wires { get; } = [];
     // Pin identities survive switching between the room and Config views.
-    private string PinKey(string path) => Ports[path].Pins.Length == 0 ? path :
-        string.Join("/", Ports[path].Pins.Order(StringComparer.Ordinal));
+    private string PinKey(string path)
+    {
+        var port = Ports[path];
+        if (port.Members is { Length: 1 }) port = port.Members[0];
+        return port.Pins.Length == 0 ? port.Path : string.Join("/", port.Pins.Order(StringComparer.Ordinal));
+    }
     internal Wire ConnectorKey(Wire wire) => new(PinKey(wire.From), PinKey(wire.To));
     internal Dictionary<string, string> Owners { get; } = [];
     internal HashSet<string> Connected { get; } = [];
@@ -61,7 +75,7 @@ internal sealed class PageScene
     }
 
     internal PageScene(NativeProject project, string pageId, List<PageFunction>? calls = null, NativeProject? original = null,
-        string? caption = null, PageDesign? design = null)
+        string? caption = null, PageDesign? design = null, SubgraphProgram? program = null)
     {
         Project = project;
         if (caption != null) Captions[pageId] = caption;
@@ -74,26 +88,38 @@ internal sealed class PageScene
                 int.TryParse((string?)n.Attribute("Py"), out var y) ? y / 4.0 : i / 4 * 170)
         }).ToDictionary(p => p.Id, p => p.At);
         var sides = new Dictionary<(string, bool), PagePort>();
-        void Add(PageBlock block, string label, bool output, string address, params string[] ids)
+        PagePort Add(PageBlock block, string label, bool output, string address, params string[] ids)
         {
             var port = new PagePort(block.Id, label, output, address, ids);
             block.Ports.Add(port);
             Ports.Add(port.Path, port);
             if (!output || ids.Length == 1)
                 foreach (var id in ids) sides.TryAdd((id, output), port);
+            return port;
         }
         foreach (var call in calls ?? [])
         {
             var points = call.Blocks.Values.Select(id => members[id]).ToArray();
             var at = points.Length == 0 ? new NodePosition(0, 0) : new(points.Average(p => p.X), points.Min(p => p.Y));
-            var block = new PageBlock(caption == null ? call.Id : pageId + "/" + call.Id, call.Name, "Function  ·  " + (call.Graph.Instance.Anchor?.Name ??
+            var block = new PageBlock(caption == null ? call.Id : pageId + "/" + call.Id, call.Name, "Function  ·  " + (call.RoomTarget ?? call.Graph.Instance.Anchor?.Name ??
                 $"{points.Length} blocks"), call, at);
             Blocks.Add(block.Id, block);
             foreach (var id in call.Blocks.Values) Owners.Add(id, block.Id);
             foreach (var (name, pins) in call.Inputs)
-                Add(block, name, false, call.Id + ".in." + name, pins.ToArray());
+                if (call.Definition.Inputs.ContainsKey(name) &&
+                    (!PublishedInputs.IsDefault(call.Definition, name, call.Graph.Instance.PublishedOverrides) || PublishedInputs.IsWired(call.Graph.Instance, name)) &&
+                    (!call.Graph.InactiveInputs.Contains(name) || call.Definition.Parameters.Values.Any(p => p.ConnectedInput == name)))
+                    Add(block, name, false, call.Id + ".in." + name, pins.ToArray());
+            if (call.Instance == null && MappingExpansion.Find(call.Definition) is { } mapping)
+                Add(block, "◇ " + (MappingExpansion.InputOf(call.Definition)?.Name ?? mapping.Expansion.Type + " mapping"), false, call.Id + "." + MappingExpansion.Input);
+            var windowPort = ReferencePort.List(call.Definition, true).FirstOrDefault(p => p.Type == "Window");
+            if (call.Instance == null && (windowPort != null || design?.WindowRooms?.ContainsKey(call.Id) == true ||
+                design?.WindowTables?.ContainsKey(call.Id) == true ||
+                call.Graph.Blocks.Count(b => b.NativeType is "AutoJalousie" or "CentralShade") == 1))
+                Add(block, windowPort?.Label ?? RoomAsset.WindowName, false, call.Id + "." + RoomAsset.Input);
             foreach (var (name, pins) in call.Outputs)
-                Add(block, name, true, call.Id + ".out." + name, pins.ToArray());
+                if (!call.Graph.InactiveOutputs.Contains(name))
+                    Add(block, call.Graph.WindowOutputs.GetValueOrDefault(name) ?? name, true, call.Id + ".out." + name, pins.ToArray());
         }
         var directions = new HashSet<(string, string, bool)>();
         void Observe(ProjectIndex data)
@@ -109,10 +135,13 @@ internal sealed class PageScene
         var byObject = index.Connectors.Values.Where(c => members.ContainsKey(c.ObjectId)).ToLookup(c => c.ObjectId);
         foreach (var (id, at) in members)
         {
+            if (project.Routes?.Helpers.Contains(id) == true) continue;
             if (Owners.ContainsKey(id)) continue;
             Owners.Add(id, id);
             var obj = index.Objects[id];
-            var block = new PageBlock(id, BlueprintCanvas.BlockTitle(index, obj), obj.Type, null, at);
+            var global = HouseReference.Supported(obj) ? program?.HouseIo?.GetValueOrDefault(obj.ReferenceId!) : null;
+            var block = new PageBlock(id, global ?? BlueprintCanvas.BlockTitle(index, obj), obj.Type, null, at)
+                { IsGlobal = global != null };
             Blocks.Add(id, block);
             if (calls == null) continue;
             var spec = Primitive.Names.Contains(obj.Type) ? Primitive.Get(obj.Type).Block : null;
@@ -124,6 +153,108 @@ internal sealed class PageScene
                 if (obj.Type is not ("OutputRef" or "OutputRefLM") && (spec?.Outputs.Any(i => i.Name == p.Key) == true ||
                     PageCompiler.ReferencePort(obj.Type, p.Key, true) || directions.Contains((obj.Type, p.Key, true))))
                     Add(block, p.Key, true, p.Id, p.Id);
+            }
+        }
+        // Prefer the declared function output selected on the instance.
+        // Older workspaces may still contain direct native-pin publications.
+        foreach (var (publicationId, signal) in program?.PublishedSignals ?? [])
+        {
+            string pinId = signal.ConnectorId(publicationId);
+            if (signal.Page != pageId || !index.Connectors.TryGetValue(pinId, out var native) ||
+                !Owners.TryGetValue(native.ObjectId, out var owner)) continue;
+            var block = Blocks[owner];
+            var port = signal.Call != null && signal.Output != null
+                ? block.Ports.SingleOrDefault(p => p.Output && p.Address == signal.Call + ".out." + signal.Output)
+                : sides.GetValueOrDefault((pinId, true));
+            port ??= Add(block, native.Key, true, pinId, pinId);
+            port.Publication = signal;
+            port.PublicationId = publicationId;
+        }
+        if (program != null && design?.Assets != null)
+        foreach (var (id, asset) in design.Assets)
+        {
+            bool Available(string? reference) => PublishedSignal.Pin(reference) is not string key ||
+                program.PublishedSignals?.GetValueOrDefault(key)?.AvailableInBlueprint == true;
+            if (asset.Kind == RoomAsset.Published &&
+                program.PublishedSignals?.GetValueOrDefault(asset.Item)?.AvailableInBlueprint != true) continue;
+            if (asset.Kind is RoomAsset.Motion or RoomAsset.Temperature &&
+                !Available(asset.FindItem(program)?.Reference)) continue;
+            var title = asset.Name(program) ?? "Missing room item";
+            var type = "◇ " + asset.Label;
+            var block = new PageBlock(id, title, type, null, new(0, 0)) { Asset = asset };
+            Blocks.Add(id, block);
+            string HardwareName(string? reference) => PublishedSignal.Pin(reference) is string pin
+                ? program.PublishedSignals?.GetValueOrDefault(pin)?.Path ?? "Missing published signal"
+                : reference != null && index.Objects.TryGetValue(reference, out var slot)
+                ? BlueprintCanvas.BlockTitle(index, slot) : "Unmapped";
+            if (asset.Kind == RoomAsset.Mapping)
+            {
+                var mapping = asset.FindRoom(program)?.Mappings?.FirstOrDefault(m => m.Id == asset.Item);
+                Add(block, "◇ " + (mapping?.Type ?? "Mapping"), true, id + ".out." + MappingExpansion.Port);
+                foreach (var input in Blocks.Values.Where(b => b.Call?.Mapping?.Asset == id)
+                    .SelectMany(b => b.Ports).Where(p => !p.Output && MappingExpansion.IsPort(p.Address)))
+                {
+                    Wires.Add(new(block.Ports[0].Path, input.Path));
+                    Connected.Add(block.Ports[0].Path);
+                    Connected.Add(input.Path);
+                }
+            }
+            else if (asset.Kind == RoomAsset.Published)
+            {
+                Add(block, program.PublishedSignals![asset.Item].Type.ToString(), true, id + ".out.1");
+                block.Ports[^1].HardwareName = title;
+            }
+            else if (asset.IsInput)
+            {
+                if (asset.FindItem(program) is not { } item) continue;
+                var contacts = RoomAsset.Contacts(item);
+                for (int i = 0; i < contacts.Length; i++)
+                {
+                    Add(block, contacts[i], true, id + ".out." + (i + 1));
+                    block.Ports[^1].HardwareName = HardwareName(RoomAsset.Contact(item, i + 1)) +
+                        (asset.Kind == RoomAsset.Motion && item.InvertContact == true ? " · inverted" : "");
+                }
+            }
+            else if (asset.DeviceType is { } deviceType)
+            {
+                var baseline = original ?? project;
+                var address = id + ".in.signal";
+                var token = design.Feeds.ContainsKey(address)
+                    ? RoomAsset.OutputTarget(design, program, baseline, pageId, address) : null;
+                Add(block, ReferencePort.Names(deviceType)[0], false, address, token == null ? [] : [token]);
+                var input = block.Ports[^1];
+                input.HardwareName = HardwareName(asset.DeviceReference(program, baseline.Index));
+                if (token != null) sides[(token, false)] = input;
+            }
+            else if (asset.Kind == RoomAsset.Shade)
+            {
+                var baseline = original ?? project;
+                foreach (var direction in new[] { "up", "down" })
+                {
+                    var address = id + ".in." + direction;
+                    var token = design.Feeds.ContainsKey(address)
+                        ? RoomAsset.MotorTarget(design, program, baseline, pageId, address) : null;
+                    Add(block, "Motor " + direction, false, address, token == null ? [] : [token]);
+                    var input = block.Ports[^1];
+                    input.HardwareName = HardwareName(asset.MotorReference(program, baseline.Index, direction == "down"));
+                    if (token != null) sides[(token, false)] = input;
+                }
+            }
+            else
+            {
+                Add(block, RoomAsset.WindowName, true, id + ".out." + RoomAsset.Window);
+                if (asset.Kind == "Windows" && asset.FindItem(program) is { OpenReference: { } reference } window && Available(reference))
+                {
+                    Add(block, "Open", true, id + ".out.open");
+                    block.Ports[^1].HardwareName = HardwareName(reference) + (window.InvertContact == true ? " · inverted" : "");
+                }
+                foreach (var input in Blocks.Values.Where(b => b.Call != null && asset.Selected(design, b.Call.Id))
+                             .SelectMany(b => b.Ports).Where(p => !p.Output && RoomAsset.IsWindow(p.Address)))
+                {
+                    Wires.Add(new(block.Ports[0].Path, input.Path));
+                    Connected.Add(block.Ports[0].Path);
+                    Connected.Add(input.Path);
+                }
             }
         }
         foreach (var key in Blocks.Keys) Sources[key] = pageId;
@@ -159,6 +290,14 @@ internal sealed class PageScene
         // The native connection bypasses the function. Studio must only draw the
         // user's two logical wires, without hiding other uses of the same signal.
         var bypasses = new HashSet<(string Source, string Target)>();
+        if (program != null && design?.Assets != null)
+            foreach (var (target, feed) in design.Feeds)
+            foreach (var source in feed.Sources)
+                if (source.StartsWith(RoomAsset.Prefix, StringComparison.Ordinal) &&
+                    Ports.Values.Any(p => !p.Output && p.Address == target) &&
+                    (project.Routes?.Sources.GetValueOrDefault((pageId, source)) ??
+                     RoomAsset.ContactSource(design, program, original?.Index ?? index, pageId, source, index)) is string contact)
+                    bypasses.Add((contact, target));
         if (design != null && calls?.Any(c => c.ForwardedDrivers.Count > 0) == true)
         {
             var drivers = calls.SelectMany(c => c.ForwardedDrivers.Select(p =>
@@ -169,8 +308,14 @@ internal sealed class PageScene
                     foreach (var driver in ids) bypasses.Add((driver, target));
         }
         var seen = new HashSet<(string, string)>();
+        var implicitLinks = (calls ?? []).SelectMany(call => call.Graph.PublishedDrivers.SelectMany(binding =>
+            (call.Inputs.GetValueOrDefault(binding.Key) ?? []).Select(target => (Source: binding.Value, Target: target)))).ToHashSet();
+        implicitLinks.UnionWith((calls ?? []).SelectMany(call => call.MappingConnections));
         foreach (var link in index.Connections)
         {
+            if (implicitLinks.Contains((link.Source.Id, link.Target.Id))) continue;
+            if (project.Routes is { } routes && (routes.Helpers.Contains(link.Source.ObjectId) ||
+                routes.Helpers.Contains(link.Target.ObjectId))) continue;
             if (Owners.TryGetValue(link.Source.ObjectId, out var from) &&
                 Owners.GetValueOrDefault(link.Target.ObjectId) == from && Blocks[from].Call != null &&
                 Blocks[from].Call!.InternalSources.GetValueOrDefault(link.Target.Id)?.Contains(link.Source.Id) == true) continue;
@@ -205,6 +350,7 @@ internal sealed class PageScene
 internal sealed partial class BlueprintCanvas
 {
     internal Action<string?>? InspectNative { get; set; }
+    internal Action<string>? PublishPort { get; set; }
     internal Action<string, NodePosition>? MovePage { get; set; }
     internal Action<string?, string>? WirePage { get; set; }
     internal bool PageEditable { get; private set; }
@@ -262,9 +408,14 @@ internal sealed partial class BlueprintCanvas
         return result;
     }
 
-    private static double WidthOf(PageBlock block) => block.Call != null ? 322 :
-        block.Type is "AutoJalousie" or "CentralShade" ? 340 :
-        block.Type is "InputRef" or "OutputRef" ? 236 : 294;
+    private static double WidthOf(PageBlock block)
+    {
+        double width = block.Call != null ? 322 :
+            block.Type is "AutoJalousie" or "CentralShade" ? 340 :
+            block.Type is "InputRef" or "OutputRef" ? 236 : 294;
+        if (block.Ports.Any(p => p.Publication?.Output != null)) return Math.Max(440, width);
+        return block.Ports.Any(p => p.Publication != null) ? Math.Max(360, width) : width;
+    }
 
     internal void ShowScene(PageScene scene, PageDesign? design, bool fit, Dictionary<string, PageDesign>? designs = null,
         WireConnector[]? connectors = null)
@@ -285,8 +436,8 @@ internal sealed partial class BlueprintCanvas
         foreach (var block in scene.Blocks.Values.OrderByDescending(b => design?.Layout.ContainsKey(b.Id) == true)
                      .ThenBy(b => b.At.Y).ThenBy(b => b.At.X))
         {
-            var left = block.Ports.Where(p => !p.Output).ToArray();
-            var right = block.Ports.Where(p => p.Output).ToArray();
+            var left = block.Ports.Where(p => !p.Output && !scene.Folded.Contains(p.Path)).ToArray();
+            var right = block.Ports.Where(p => p.Output && !scene.Folded.Contains(p.Path)).ToArray();
             int rows = Math.Max(1, Math.Max(left.Length, right.Length));
             var saved = design?.Layout.GetValueOrDefault(block.Id);
             var pos = saved ?? compact.GetValueOrDefault(block.Id) ?? block.At;
@@ -305,19 +456,23 @@ internal sealed partial class BlueprintCanvas
                 {
                     var p = side[i];
                     var pin = new Pin(p.Path, output, new(output ? area.Right : area.Left, area.Top + 63 + i * 28),
-                        p.Name, i < Math.Min(left.Length, right.Length) ? area.Width / 2 - 20 : area.Width - 32);
+                        p.DisplayName, i < Math.Min(left.Length, right.Length) ? area.Width / 2 - 20 : area.Width - 32);
                     ports.Add(pin);
                     pins.Add(pin.Path, pin);
-                    signalColors[pin.Path] = "6DB3E8";
+                    signalColors[pin.Path] = p.Publication != null ? p.Publication.AvailableInBlueprint ? "6BE6C5" : "C79FFF" :
+                        RoomAsset.IsWindow(p.Address) || MappingExpansion.IsPort(p.Address) ? "F4CA78" : p.Members != null ? "86C9FF" : "6DB3E8";
                 }
             }
             Side(left, false);
             Side(right, true);
-            var color = block.Call != null ? "C79FFF" : block.Type switch
+            var color = block.Asset != null ? "F4CA78" : block.Call != null ? "C79FFF" : block.Type switch
             {
                 "InputRef" => "6BE6C5", "OutputRef" or "OutputRefLM" => "FFB663", _ => "76B5FF"
             };
-            cards.Add(new(block.Id, area, block.Title, block.Type, color, ports.ToArray(), []));
+            string subtitle = block.IsGlobal ? "House  ·  " + block.Type : block.Type;
+            if (block.Ports.Any(p => p.Publication?.AvailableInBlueprint == true)) subtitle += "  ·  Published";
+            else if (block.Ports.Any(p => p.Publication != null)) subtitle += "  ·  Disabled publication";
+            cards.Add(new(block.Id, area, block.Title, subtitle, color, ports.ToArray(), []));
         }
         PackSections(scene, designs);
         if (PageEditable) OrderInputs(scene);

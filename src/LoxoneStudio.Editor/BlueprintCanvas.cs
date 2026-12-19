@@ -57,6 +57,14 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
     internal Dictionary<string, string> BlockReadings { get; } = [];
     public NodePosition Center => new((ActualWidth / 2 - offset.X) / scale - 110,
         (ActualHeight / 2 - offset.Y) / scale - 65);
+    internal (double Scale, Vector Offset) ViewPosition => (scale, offset);
+    internal void RestoreView((double Scale, Vector Offset) view)
+    {
+        scale = view.Scale;
+        offset = view.Offset;
+        ZoomChanged($"{scale:P0}");
+        InvalidateVisual();
+    }
 
     public BlueprintCanvas()
     {
@@ -82,14 +90,36 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
         signalColors.Clear();
         linked.Clear();
         var graph = doc.Graph;
-        BindConnectors(graph.Wires, graph.Connectors, w => new(w.From, w.To));
+        var receivers = doc.WindowReceivers.ToHashSet();
+        var mapping = MappingExpansion.Find(graph, false);
+        var mappingInput = MappingExpansion.InputOf(graph);
+        functionPins = new FunctionPins(doc);
+        functionWires = functionPins.Wires;
+        BindConnectors(functionWires, graph.Connectors, w => new(w.From, w.To));
         void Add(string id, string name, string type, string color, IEnumerable<string> left,
             IEnumerable<string> right, NodePosition initial, string[] args)
         {
-            var a = left.ToArray();
-            var b = right.ToArray();
+            bool publishedSource = id == "$published";
+            var input = id == "in" ? graph : graph.Nodes.GetValueOrDefault(id)?.Call is { } fn ? doc.Program.Functions.GetValueOrDefault(fn) : null;
+            var window = input?.InputGroups?.FirstOrDefault(p => p.Value == "Window").Key;
+            // In a single-controller wrapper, line the native pins up with their
+            // public inputs. Order the raw pins before grouping button contacts.
+            if (graph.Nodes.Count == 1 && graph.Nodes.GetValueOrDefault(id)?.Native != null)
+            {
+                var order = graph.Inputs.Keys.Select((key, index) => (key, index))
+                    .ToDictionary(p => "in." + p.key, p => p.index);
+                var inputs = graph.Wires.Where(w => order.ContainsKey(w.From)).ToLookup(w => w.To, w => order[w.From]);
+                left = left.OrderBy(key => inputs[id + ".in." + key].DefaultIfEmpty(int.MaxValue).Min());
+            }
+            var a = functionPins.Visible(id == "out" ? "out." : id + ".in.",
+                receivers.Contains(id) ? left.Append(RoomAsset.Window) : left).ToArray();
+            if (id == "out" && mapping != null && !functionPins.DirectCollapsed)
+                a = [.. a, .. functionPins.Visible(mapping.Value.Key + ".in.", mapping.Value.Expansion.Targets)];
+            var b = functionPins.Visible(id == "in" || publishedSource ? "in." : id + ".out.",
+                id == "in" && (receivers.Count > 0 || window != null) ? right.Append(RoomAsset.Window) : right).ToArray();
             var pos = graph.Layout?.GetValueOrDefault(id) ?? initial;
-            double width = id is "in" or "out" ? 156 : type is "AutoJalousie" or "CentralShade" ? 340 : 224;
+            double width = publishedSource ? 255 : id == "in" && mappingInput != null ? 215 : id is "in" or "out" ? 156 : type is "AutoJalousie" or "CentralShade" ? 340 :
+                type == "MusicPlayer" ? 280 : 224;
             int rows = Math.Max(1, Math.Max(a.Length, b.Length));
             var box = new Rect(pos.X, pos.Y, width, 59 + 29 * rows + (args.Length > 0 ? 13 + 22 * args.Length : 0));
             var ports = new List<Pin>();
@@ -99,16 +129,22 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
             {
                 for (int i = 0; i < names.Length; i++)
                 {
-                    var path = id + (id is "in" or "out" ? "." : source ? ".out." : ".in.") + names[i];
+                    var path = publishedSource ? "in." + names[i] : id == "out" && mapping != null &&
+                        (mapping.Value.Expansion.Targets.Contains(names[i]) || functionPins.Groups.ContainsKey(mapping.Value.Key + ".in." + names[i]))
+                        ? mapping.Value.Key + ".in." + names[i] : id + (id is "in" or "out" ? "." : source ? ".out." : ".in.") + names[i];
                     double labelWidth = i >= Math.Min(a.Length, b.Length) ? width - 32 :
                         source ? rightWidth : width - rightWidth - 37;
-                    var pin = new Pin(path, source, new(source ? box.Right : box.Left, box.Top + 64 + 29 * i),
-                        PortGroups.Display(names[i]), labelWidth);
+                    var group = functionPins.Groups.GetValueOrDefault(path);
+                    string caption = group?.Port.Label ?? (names[i] == MappingExpansion.Port ? "◇ " + (id == "in" ? mappingInput?.Name : mappingInput?.Type) : names[i] == RoomAsset.Window ? "◇ " + (window ?? "Window") :
+                        PortGroups.Display(names[i]));
+                    if (publishedSource) caption = "↗ " + (doc.Program.PublishedSignals?.GetValueOrDefault(graph.PublishedInputs![names[i]])?.Name ?? caption);
+                    if (functionPins.Fields.ContainsKey(path)) caption = "↳ " + caption.Split('.').Last();
+                    var pin = new Pin(path, source, new(source ? box.Right : box.Left, box.Top + 64 + 29 * i), caption, labelWidth);
                     ports.Add(pin);
                     pins[path] = pin;
-                    signalColors[path] = FunctionExtraction.Kind(doc.Program, graph, path) switch
+                    signalColors[path] = RoomAsset.IsWindow(path) || MappingExpansion.IsPort(path) ? "F4CA78" : group != null ? "86C9FF" : FunctionExtraction.Kind(doc.Program, graph, path) switch
                     {
-                        SignalKind.Number => "FFB663", SignalKind.Execution => "EEF4FF", _ => "51D5BA"
+                        SignalKind.Number => "FFB663", SignalKind.Text => "DB9CEF", SignalKind.Execution => "EEF4FF", _ => "51D5BA"
                     };
                 }
             }
@@ -118,11 +154,25 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
         }
 
         int columns = Math.Clamp(graph.Nodes.Count, 1, 3);
-        Add("in", "Inputs", "IN", "50DFBE", [], graph.Inputs.Keys, new(0, 0), []);
-        Add("out", "Outputs", "OUT", "50DFBE", graph.Outputs.Keys, [], new(215 + 284 * columns, 0), []);
+        var ordinaryInputs = graph.Inputs.Keys.Where(k => graph.PublishedInputs?.ContainsKey(k) != true &&
+            mapping?.Expansion.SourcePins.Contains(k) != true).ToArray();
+        if (mappingInput != null) ordinaryInputs = [.. ordinaryInputs, MappingExpansion.Port];
+        Add("in", "Inputs", "IN", "50DFBE", [], ordinaryInputs, new(0, 0), []);
+        if (graph.PublishedInputs is { Count: > 0 } defaults)
+        {
+            var inputPosition = graph.Layout?.GetValueOrDefault("in") ?? new(0, 0);
+            Add("$published", "Published signals", "House", "50DFBE", [], defaults.Keys,
+                new(inputPosition.X - 99, inputPosition.Y + 90 + 29 * (ordinaryInputs.Length + 1)), []);
+        }
+        var ordinaryOutputs = graph.Outputs.Keys.Where(k => mapping?.Expansion.Targets.Contains(k) != true).ToArray();
+        if (!functionPins.DirectCollapsed || ordinaryOutputs.Length > 0)
+            Add("out", mapping != null && !functionPins.DirectCollapsed ? "Mapped targets" : "Outputs",
+                mapping != null && !functionPins.DirectCollapsed ? "Expand Mapping · output side" : "OUT", mapping != null ? "F4CA78" : "50DFBE",
+                ordinaryOutputs, [], new(215 + 284 * columns, 0), []);
         int n = 0;
         foreach (var (key, node) in graph.Nodes)
         {
+            if (functionPins.DirectCollapsed && functionPins.Direct?.Expand == key) continue;
             string type = node.Native ?? node.Call ?? "?";
             var initial = new NodePosition(215 + n % columns * 284, n / columns * 262);
             n++;
@@ -131,32 +181,55 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
                 args = [.. args.Take(3), $"+ {args.Length - 3} more in Details"];
             if (Primitive.IsVariable(node.Native))
                 args = [$"{node.Scope ?? Scope.Local}   {node.Variable ?? key}", .. args];
+            if (node.When is { } guard)
+                args = [$"{(guard.Value ? "If" : "Else")}  ${guard.Parameter}", .. args];
+            if (node.ExposeConfiguration == true && node.ConfigurationEnabled)
+                args = [node.ConfigurationLabel is { Length: > 0 } caption
+                    ? "Configuration · " + caption : node.Call != null ? "Forwards configuration" : "Configuration exposed", .. args];
             if (node.Call != null && doc.Program.Functions.TryGetValue(node.Call, out var call))
-                Add(key, node.Label ?? key, type, "B99AFF", call.Inputs.Keys, call.Outputs.Keys, initial, args);
+                Add(key, node.Label ?? key, type, "B99AFF", call.Inputs.Keys.Where(input =>
+                    !PublishedInputs.IsDefault(call, input, node.PublishedOverrides) || graph.Wires.Any(w => w.To == key + ".in." + input)),
+                    call.Outputs.Keys, initial, args);
+            else if (node.Native == MappingExpansion.NativeType)
+                Add(key, "Expand Mapping", type, "F4CA78", node.Expansion == null ? [] : [MappingExpansion.Port],
+                    node.Expansion?.SourcePins ?? [], initial, node.Expansion == null ? ["Choose mapping type in Details"] : [node.Expansion.Type]);
+            else if (node.Native == ArrayReduction.NativeType)
+                Add(key, "Any True", "Array reduction", "F4CA78", ArrayReduction.Pins(node), ["Q"], initial,
+                    [$"Count · {node.Args.GetValueOrDefault("Count")}"]);
             else if (node.Native != null && Primitive.Names.Contains(node.Native))
             {
                 var block = Primitive.Get(type).Block;
                 string color = type switch
                 {
+                    _ when Primitive.IsChoice(type) => "F4CA78",
                     "LightController2" or "CentralShade" or "AutoJalousie" => "FFBE62",
                     "Monoflop" or "OnPulseDelay" or "LongClick" or "MultiClick" => "75AEFF", _ => "C99AFF"
                 };
-                Add(key, BlockNames.Title(type, key, node.Label), type, color, Names(block.Inputs), Names(block.Outputs), initial, args);
+                var nativeInputs = Names(block.Inputs);
+                if (functionPins.DirectCollapsed && functionPins.Direct?.Controller == key)
+                    nativeInputs = nativeInputs.Where(p => !functionPins.Direct.Inputs.Contains(p)).Prepend(MappingExpansion.Port);
+                else if (DirectLightingMapping.Supports(doc.Program, graph, key) && (mapping == null ||
+                    !graph.Wires.Any(w => !MappingExpansion.IsPort(w.From) && !MappingExpansion.IsPort(w.To) &&
+                        (w.From.StartsWith(mapping.Value.Key + ".out.") || w.To.StartsWith(mapping.Value.Key + ".in.")))))
+                    nativeInputs = nativeInputs.Prepend(MappingExpansion.Port);
+                Add(key, BlockNames.Title(type, key, node.Label), type, color, nativeInputs, Names(block.Outputs), initial, args);
             }
             else Add(key, key, type, "FF767E", [], [], initial, args);
         }
-        foreach (var wire in graph.Wires) { linked.Add(wire.From); linked.Add(wire.To); }
+        foreach (var wire in functionWires) { linked.Add(wire.From); linked.Add(wire.To); }
         Rewire();
         InvalidateVisual();
     }
 
+    internal FunctionPins? functionPins;
+    private IReadOnlyList<Wire> functionWires = [];
     private void Rewire()
     {
         TrackHelp(null);
         hoveredWire = null;
         lines.Clear();
         PlaceConnectors();
-        var wires = pageWires ?? doc.Graph.Wires;
+        var wires = pageWires ?? functionWires;
         if (wires.Count > 0 && (pageWires == null || PageEditable) && moving == null && movingGroup == null)
         {
             RouteWires(wires);
@@ -279,7 +352,9 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
                 (wire.From.StartsWith(Selected + ".", StringComparison.Ordinal) || wire.To.StartsWith(Selected + ".", StringComparison.Ordinal));
             if (hot || focus)
             {
-                string color = hot && ConnectorNumber(wire) is int pair ? PairColor(pair) : hot ? "FFDA79" : wire.From.StartsWith(Selected + ".", StringComparison.Ordinal) ? "70F3CC" : "9AC3FF";
+                string color = hot && ConnectorNumber(wire) is int pair ? PairColor(pair) :
+                    hot || RoomAsset.IsWindow(wire.From) || MappingExpansion.IsPort(wire.From) ? "FFDA79" :
+                    wire.From.StartsWith(Selected + ".", StringComparison.Ordinal) ? "70F3CC" : "9AC3FF";
                 lit.Add((wire, path, color));
                 emphasis[wire.From] = emphasis[wire.To] = color;
                 continue;
@@ -325,17 +400,18 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
                     Text(reading.Display, left, pin.At.Y - 2, color, 13, bold, widthLive, pin.Source);
                     continue;
                 }
+                bool published = DisplayedScene?.Ports.GetValueOrDefault(pin.Path)?.Publication != null;
                 string? mark = emphasis.GetValueOrDefault(pin.Path);
                 if (mark != null)
                 {
                     double radius = Math.Clamp(6 / scale, 8, 15);
                     dc.DrawEllipse(Ink(mark), new(Ink("101319"), 2), pin.At, radius, radius);
                 }
-                else dc.DrawEllipse(Ink(hot || linked.Contains(pin.Path) ? Signal(pin.Path) : "19202B"),
+                else dc.DrawEllipse(Ink(hot || published || linked.Contains(pin.Path) ? Signal(pin.Path) : "19202B"),
                     new(Ink(hot ? "FFFFFF" : Signal(pin.Path)), 2), pin.At, hot ? 8 : 6, hot ? 8 : 6);
                 double width = pin.LabelWidth;
                 Text(pin.Label, pin.Source ? r.Right - 16 - width : x + 16, pin.At.Y - 10,
-                    mark ?? "E5EAF3", 15, mark == null ? regular : bold, width, pin.Source);
+                    mark ?? (published ? Signal(pin.Path) : "E5EAF3"), 15, mark == null && !published ? regular : bold, width, pin.Source);
             }
             if (card.Pins.Length == 0) Text(InspectNative == null ? "Add pins  +" : "No connections",
                 x + 16, y + 54, "9FACBC", 14, regular, w - 32);
@@ -434,6 +510,8 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
                 }
                 if (e.ChangedButton == MouseButton.Right && pin is { Source: false })
                 { WirePage?.Invoke(null, pin.Path); return; }
+                if (e.ChangedButton == MouseButton.Right && pin is { Source: true } && PublishPort != null)
+                { PublishPort(pin.Path); return; }
                 if (e.ChangedButton == MouseButton.Right) { Library(p); return; }
                 if (e.ChangedButton == MouseButton.Left && pin != null)
                 {
@@ -461,6 +539,18 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
             return;
         }
         var card = cards.LastOrDefault(c => c.Box.Contains(anchor));
+        if (pin != null && functionPins?.Direct is { } direct && (pin.Path == direct.Port || pin.Path == direct.DetailPort) &&
+            (e.ChangedButton == MouseButton.Right || e.ChangedButton == MouseButton.Left && e.ClickCount == 2))
+        {
+            Commit(() => doc.ToggleDirectMapping(direct.Port));
+            return;
+        }
+        if (pin != null && functionPins?.Groups.ContainsKey(pin.Path) == true &&
+            (e.ChangedButton == MouseButton.Right || e.ChangedButton == MouseButton.Left && e.ClickCount == 2))
+        {
+            Commit(() => doc.ToggleSplit(pin.Path));
+            return;
+        }
         if (card == null && pin == null && e.ChangedButton == MouseButton.Left && SelectGroup(anchor)) return;
         if (e.ChangedButton == MouseButton.Left && pin == null && e.ClickCount == 1 &&
             SelectBlocks(anchor, card, additive)) return;

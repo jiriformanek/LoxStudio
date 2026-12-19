@@ -62,6 +62,9 @@ internal sealed record PortHelp(string Title, string Detail, string Description,
         ("Or", _) => "Q is on when at least one input is on.",
         ("Not", _) => "Q is the inverse of I.",
         ("Branch", "Condition") => "Choose the True or False branch when Exec fires.",
+        ("IfElse" or "NumberIfElse" or "ExecIfElse" or "IfNumberEquals", "Then") => "Use this signal when the compile-time condition is true.",
+        ("IfElse" or "NumberIfElse" or "ExecIfElse" or "IfNumberEquals", "Else") => "Use this signal when the compile-time condition is false.",
+        ("IfElse" or "NumberIfElse" or "ExecIfElse" or "IfNumberEquals", "Value") => "The selected signal is wired directly at compile time.",
         ("Branch", "True" or "False") => $"Run when the condition is {key.ToLowerInvariant()}.",
         ("Sequence", "First") => "Run immediately when the sequence starts.",
         ("Sequence", "Second") => "Run after the configured delay.",
@@ -88,6 +91,7 @@ internal sealed record PortHelp(string Title, string Detail, string Description,
         ("LongClick", "Q2" or "Q3" or "Q4") => $"Button hold in duration range {key[1]}.",
         ("Memory", _) => output ? "Read the stored signal." : "Signal to store.",
         ("Monoflop", "Q") => "Pulse for the configured duration.",
+        ("Monoflop", "Time") => "Optional duration in seconds. A connected analog signal supplies the pulse length; otherwise the configured time is used.",
         ("OnPulseDelay", "Q") => "Pulse after the configured delay.",
         ("MultiClick", "Q1" or "Q2" or "Q3" or "Q4") => $"Detect a sequence of {key[1]} click{(key == "Q1" ? "" : "s")}.",
         ("LightController" or "LightController2", _) when key.StartsWith("AQ", StringComparison.Ordinal) =>
@@ -133,6 +137,66 @@ internal sealed partial class BlueprintCanvas
     {
         var pin = pins[path];
         var card = cards.First(c => c.Pins.Contains(pin));
+        var peers = (pageWires ?? functionWires).Where(w => (pin.Source ? w.From : w.To) == path)
+            .Select(w => pin.Source ? w.To : w.From).Where(pins.ContainsKey).Distinct().ToArray();
+        string Endpoint(string id) => cards.First(c => c.Pins.Contains(pins[id])).Name + " · " + pins[id].Label;
+        string connections = peers.Length == 0 ? linked.Contains(path) ? "Connected outside this view" : "Unconnected" :
+            (pin.Source ? "To   " : "From   ") + string.Join(", ", peers.Take(2).Select(Endpoint)) +
+            (peers.Length > 2 ? $"  +{peers.Length - 2} more" : "");
+        if (MappingExpansion.IsPort(path))
+            return new(pin.Label, "Compile time · typed room mapping", "Expands the room's asset and action assignments into individual native connections." +
+                (functionPins?.Direct is { } direct && (path == direct.Port || path == direct.DetailPort) ? " Right-click to show or hide the expanded route arrays." : ""), connections);
+        if (DisplayedScene?.Ports[path] is { Publication: { } published } publication)
+        {
+            var native = DisplayedScene.Project.Index.Connectors[publication.Pins.Single()];
+            var source = DisplayedScene.Project.Index.Objects[native.ObjectId];
+            return new(published.Path, $"{(published.AvailableInBlueprint ? "Published output" : "Disabled publication") } · {published.Type}",
+                $"{source.Title} · {source.Type}.{native.Key}\nRight-click to edit name, namespace or room. Drag to wire locally.",
+                peers.Length == 0 ? published.AvailableInBlueprint ? "Available throughout the house" : "Enable publication to use in Blueprint logic" : connections);
+        }
+        if (DisplayedScene?.Ports[path] is { Members: { } members } bundled)
+        {
+            var tip = DisplayedScene.Blocks[bundled.Block].Call?.Definition.PortTooltips?.GetValueOrDefault(
+                (bundled.Output ? "out." : "in.") + bundled.Name[2..]);
+            var groupDetail = members.Length == 1 ? $"{bundled.ReferenceType} · Individual pins shows the raw signal" :
+                $"{bundled.ReferenceType} · {members.Length} signals · switch to Individual pins to edit separately";
+            return new(card.Name + " · " + pin.Label, groupDetail,
+                (tip == null ? "" : tip + "\n") + string.Join("\n", members.Select(p => p.Name +
+                    (p.HardwareName == null ? "" : " · " + p.HardwareName))), connections);
+        }
+        if (DisplayedScene == null && functionPins?.Groups.GetValueOrDefault(path) is { } group)
+        {
+            if (group.MappingArray)
+                return new(group.Port.Label, $"Compile-time array · {group.Members.Length} available signals",
+                    "Right-click to expand or recombine the slots. The active count is determined for each function instance.", connections);
+            var definitionGraph = card.Id is "in" or "out" ? doc.Graph : doc.Graph.Nodes[card.Id].Call is { } nameOfCall
+                ? doc.Program.Functions[nameOfCall] : null;
+            var tip = definitionGraph?.PortTooltips?.GetValueOrDefault((group.Prefix.EndsWith("in.") ? "in." : "out.") + group.Port.Name);
+            return new(group.Port.Label, group.Port.Type + " · " + string.Join(", ",
+                definitionGraph == null ? group.Port.Fields : ReferencePort.Names(group.Port.Type)),
+                (tip == null ? "" : tip + "\n") + "Right-click to split or recombine the raw pins.", connections);
+        }
+        if (DisplayedScene == null && path.StartsWith("in.", StringComparison.Ordinal) &&
+            doc.Graph.PublishedInputs?.GetValueOrDefault(path[3..]) is string publicationId &&
+            doc.Program.PublishedSignals?.GetValueOrDefault(publicationId) is { } reference)
+            return new(pin.Label, "Published signal · " + reference.Type,
+                reference.Path + "\n" + (doc.Graph.PortTooltips?.GetValueOrDefault(path) ?? reference.Description ?? "") +
+                "\nCalls can override this default or supply an individual input.", connections);
+        if (DisplayedScene?.Ports[path].HardwareName is string hardware)
+            return new(card.Name + " · " + pin.Label, DisplayedScene.Blocks[card.Id].Asset switch
+                {
+                    { Kind: RoomAsset.Temperature } => "Temperature · Number",
+                    { Kind: RoomAsset.Motion } => "Motion detected · Boolean",
+                    { Kind: "Windows" } => "Window open · Boolean",
+                    { Kind: RoomAsset.Published } => "Published signal · " + pin.Label,
+                    _ when pin.Source => "Button contact",
+                    var asset => asset?.DeviceType ?? "Shade motor"
+                },
+                hardware + (DisplayedScene.Blocks[card.Id].Asset?.Kind == RoomAsset.Published
+                    ? "   ·   Manage in House → Published signals." : "   ·   Edit the mapping in Room layout."), connections);
+        if (RoomAsset.IsWindow(path))
+            return new(RoomAsset.WindowName, "Compile time · window or shading group",
+                "Supplies the mapped blind and its settings from Room layout. Use the separate Window signal for a physical contact.", connections);
         string type = card.Type, name = pin.Label;
         bool output = pin.Source;
         Subgraph? definition = null;
@@ -146,6 +210,8 @@ internal sealed partial class BlueprintCanvas
             {
                 type = call.Name;
                 definition = call.Definition;
+                if (output && call.Graph.WindowOutputs.TryGetValue(port.Address[(call.Id.Length + 5)..], out var label) && label == name)
+                    name = port.Address[(call.Id.Length + 5)..].Split('[')[0];
                 unresolved = port.Pins.Length == 0 && !(output
                     ? call.Forwarded.ContainsKey(name) : call.Forwarded.ContainsValue(name));
             }
@@ -162,7 +228,7 @@ internal sealed partial class BlueprintCanvas
         {
             kind = FunctionExtraction.Kind(doc.Program, doc.Graph, path);
             name = path[(path.LastIndexOf('.') + 1)..];
-            if (card.Id is "in" or "out")
+            if (card.Id is "in" or "out" or "$published")
             {
                 output = card.Id == "out";
                 type = doc.Active;
@@ -186,12 +252,6 @@ internal sealed partial class BlueprintCanvas
             else unresolved = true;
         }
         if (unresolved) description = (description + "\nNo internal wire in " + type + ".").Trim();
-        var peers = (pageWires ?? doc.Graph.Wires).Where(w => (pin.Source ? w.From : w.To) == path)
-            .Select(w => pin.Source ? w.To : w.From).Where(pins.ContainsKey).Distinct().ToArray();
-        string Endpoint(string id) => cards.First(c => c.Pins.Contains(pins[id])).Name + " · " + pins[id].Label;
-        string connections = peers.Length == 0 ? linked.Contains(path) ? "Connected outside this view" : "Unconnected" :
-            (pin.Source ? "To   " : "From   ") + string.Join(", ", peers.Take(2).Select(Endpoint)) +
-            (peers.Length > 2 ? $"  +{peers.Length - 2} more" : "");
         return new(title, detail, description, connections);
     }
 

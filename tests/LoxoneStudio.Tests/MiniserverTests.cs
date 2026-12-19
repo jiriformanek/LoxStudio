@@ -2,6 +2,8 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
+using System.Xml.Linq;
 using LoxoneStudio.Loxone;
 
 namespace LoxoneStudio.Tests;
@@ -99,6 +101,35 @@ public class MiniserverTests
             Files.Remove(path);
             return Task.CompletedTask;
         }
+    }
+
+    [Fact]
+    public async Task ReuploadsFromOriginalWorkspaceAndPreservesUneditedServerData()
+    {
+        var source = NativeProject.Parse(Xml);
+        var program = SubgraphTests.Example();
+        var first = SubgraphCompiler.Compile(source, program).Project;
+        var running = XDocument.Parse(Encoding.UTF8.GetString(first.ToBytes()), LoadOptions.PreserveWhitespace);
+        running.Root!.Element("C")!.Add(new XElement("C", new XAttribute("Type", "Page"),
+            new XAttribute("U", "serverPage"), new XAttribute("Title", "Server-only page")),
+            new XElement("C", new XAttribute("Type", "DigitalIn"), new XAttribute("U", "serverDevice")));
+        var server = NativeProject.Parse(Encoding.UTF8.GetBytes(running.ToString(SaveOptions.DisableFormatting)));
+        var store = new Store();
+        store.Files["/prog/" + Latest] = Archive(server.ToBytes());
+        var snapshot = await MiniserverProgram.Download(store, default);
+        Assert.False(snapshot.Matches(source));
+        Assert.True(snapshot.CanUploadFrom(source));
+        Assert.False(snapshot.CanUploadFrom(NativeProject.Parse(Encoding.UTF8.GetBytes(
+            Encoding.UTF8.GetString(Xml).Replace("U=\"root\"", "U=\"other\"")))));
+
+        program.Instances.Single().Args["hold"] = JsonSerializer.SerializeToElement(2.5m);
+        var desired = SubgraphCompiler.Compile(source, program).Project;
+        var upload = snapshot.Prepare(source, program);
+        Assert.True(XNode.DeepEquals(desired.CopyPage("page"), upload.Compiled.CopyPage("page")));
+        Assert.Equal(server.Index.Objects["serverDevice"], upload.Compiled.Index.Objects["serverDevice"]);
+        Assert.True(XNode.DeepEquals(server.CopyPage("serverPage"), upload.Compiled.CopyPage("serverPage")));
+        Assert.Empty(upload.Compiled.Index.Problems);
+        Assert.All(server.CompareTo(upload.Compiled), c => Assert.Equal("Test", c.Page));
     }
 
     [Theory]

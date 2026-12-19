@@ -6,7 +6,8 @@ using System.Text.Json;
 
 namespace LoxoneStudio.Loxone;
 
-internal sealed record LiveState(Guid Id, string Name, Guid? Control = null, string? Key = null)
+internal sealed record LiveState(Guid Id, string Name, Guid? Control = null, string? Key = null,
+    string? Action = null, string? Type = null)
 {
     internal string Uuid => Id.ToString("D").Remove(23, 1);
 }
@@ -15,6 +16,28 @@ internal readonly record struct LiveValue(double? Number, string? Text = null)
 {
     internal string Display => Text ?? Number?.ToString("G6", CultureInfo.CurrentCulture) ?? "—";
     internal bool Active => Number is not (null or 0);
+}
+
+// Only scalar hardware I/O queries; the target and command are never supplied
+// as free-form text. The response can omit /state or /astate.
+internal readonly record struct LiveIoQuery(Guid Id, bool Input)
+{
+    internal string Command => "jdev/sps/io/" + Id.ToString("D").Remove(23, 1) + (Input ? "/state" : "/astate");
+
+    internal static bool TryReply(JsonElement reply, out Guid id, out LiveValue value, out bool accepted)
+    {
+        id = default;
+        value = new(null);
+        accepted = false;
+        if (!reply.TryGetProperty("control", out var control) || control.ValueKind != JsonValueKind.String) return false;
+        var path = control.GetString()!.Split('/');
+        if (path.Length < 4 || path[1] != "sps" || path[2] != "io" || !LiveStates.TryId(path[3], out id)) return false;
+        accepted = LiveConnection.ResponseCode(reply) == 200;
+        if (accepted && reply.TryGetProperty("value", out var field) &&
+            double.TryParse(field.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double number) && double.IsFinite(number))
+            value = new(number);
+        return true;
+    }
 }
 
 internal static class LiveStates
@@ -69,8 +92,10 @@ internal static class LiveStates
                 if (prefix == "" && control.TryGetProperty("room", out var room) &&
                     rooms.TryGetValue(room.GetString() ?? "", out var title)) prefix = title + " / ";
                 string label = prefix + Name(control, property.Name);
-                Guid? owner = control.TryGetProperty("uuidAction", out var action) &&
-                    action.ValueKind == JsonValueKind.String && TryId(action.GetString(), out var uuid) ? uuid : null;
+                string? actionPath = control.TryGetProperty("uuidAction", out var action) && action.ValueKind == JsonValueKind.String
+                    ? action.GetString() : null;
+                Guid? owner = TryId(actionPath, out var uuid) ? uuid : null;
+                string? kind = control.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String ? type.GetString() : null;
                 if (control.TryGetProperty("states", out var entries) && entries.ValueKind == JsonValueKind.Object)
                 {
                     foreach (var state in entries.EnumerateObject())
@@ -78,7 +103,7 @@ internal static class LiveStates
                         void Add(JsonElement item, string key)
                         {
                             if (item.ValueKind == JsonValueKind.String && TryId(item.GetString(), out var id))
-                                states.TryAdd(id, new(id, $"{label} · {key}", owner, key));
+                                states.TryAdd(id, new(id, $"{label} · {key}", owner, key, actionPath, kind));
                         }
                         if (state.Value.ValueKind == JsonValueKind.Array)
                         {

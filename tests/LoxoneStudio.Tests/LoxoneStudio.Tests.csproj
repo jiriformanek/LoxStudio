@@ -18,7 +18,8 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <Compile Include="../../src/LoxoneStudio.Editor/BlueprintDocument.cs" Link="BlueprintDocument.cs" />
-    <None Include="../../examples/lighting.json;../../examples/floor.json;../../examples/comfort.json;../../examples/activity.json;../../examples/shading.json;../../examples/shade-control.json"
+    <Compile Include="../../src/LoxoneStudio.Editor/FunctionPins.cs" Link="FunctionPins.cs" />
+    <None Include="../../examples/room-lighting.json;../../examples/lighting.json;../../examples/floor.json;../../examples/comfort.json;../../examples/activity.json;../../examples/shading.json;../../examples/shade-control.json;../../examples/wall-heating.json"
           Link="examples/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

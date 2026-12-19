@@ -40,10 +40,24 @@ public partial class MainWindow
 
     private void InitExplorer()
     {
+        HouseTab.Click += (_, _) => Safe(() =>
+        {
+            Flush();
+            if (original == null && !LoadProject()) return;
+            HouseDialog().ShowDialog();
+        });
         StudioMode.Click += (_, _) => { configList = false; ListPages(); };
         ConfigMode.Click += (_, _) => { configList = true; ListPages(); };
         MappingButton.Click += (_, _) => Safe(() => { Flush(); MappingDialog().ShowDialog(); });
         PageLayout.Click += (_, _) => Safe(ArrangePage);
+        PinView.Click += (_, _) => Safe(TogglePins);
+        SketchRoom.Click += (_, _) => Safe(() =>
+        {
+            Flush();
+            var room = CurrentRoom ?? Rooms.FirstOrDefault(r => r.Sections.ContainsKey(PageId))
+                ?? throw new InvalidDataException("Map this Config page to a Studio page first.");
+            RoomLayoutDialog(room).ShowDialog();
+        });
         NativeSurface.ZoomSection = source => Safe(() => FocusSection(source));
         NativeSurface.PickPageWire = w => Safe(() => SelectEdge(w));
         PagesTab.Click += (_, _) => Safe(() => BrowsePages(true));
@@ -74,6 +88,7 @@ public partial class MainWindow
         NativeSurface.InspectPageGroup = ids => Safe(() => InspectPageGroup(ids));
         NativeSurface.WirePage = (from, to) => Safe(() => WireOnPage(from, to));
         NativeSurface.Library = at => Safe(() => AddAt(at));
+        NativeSurface.PublishPort = path => Safe(() => PublishOutput(path));
         AddPageBlock.Click += (_, _) => Safe(() => AddAt(null));
         PageInstance.Click += (_, _) => Safe(() => ShowCall(focusedCall));
         ShowOriginal.Click += (_, _) => Safe(() =>
@@ -100,18 +115,20 @@ public partial class MainWindow
         var native = NativeProject.Load(project);
         if (native.Index.FormatVersion != "285" || native.Index.Problems.Count != 0)
             throw new InvalidDataException("The selected Config project has unsupported or broken references.");
+        ResetEditorTabs();
         doc = next;
         file = blueprint;
         Reset();
         SetSource(native, project, false);
         var entry = entries.FirstOrDefault(e => e.Name == home.Page) ?? entries.FirstOrDefault(e => e.Calls.Length > 0)
             ?? entries.FirstOrDefault();
-        if (entry != null) OpenWorkspace(entry, home.Page);
+        if (entry != null) { ResetEditorTabs(); OpenWorkspace(entry, home.Page); }
     }
 
     private void ShowFunctions()
     {
         Flush();
+        CaptureEditorTab();
         returnPage = null;
         browsing = false;
         focusedCall = -1;
@@ -187,6 +204,7 @@ public partial class MainWindow
         Surface.Margin = new Thickness(0, PageActions.Visibility == Visibility.Visible ? 52 : 0, 0, 0);
         if (browsing) ListPages();
         if (monitoring) RefreshLive();
+        UpdateEditorTabs();
     }
 
     private void ListPages()
@@ -248,6 +266,7 @@ public partial class MainWindow
     internal void OpenPage(ExplorerPage entry)
     {
         Flush();
+        CaptureEditorTab();
         roomKey = null;
         configList = true;
         if (entry.Id != null && original != null)
@@ -261,7 +280,9 @@ public partial class MainWindow
     internal void ShowCall(int index)
     {
         Flush();
+        CaptureEditorTab();
         var call = doc.Program.Instances[index];
+        selectedLiveInstances.Remove(call.Function);
         LeaveMap();
         browsing = true;
         focusedCall = page = index;
@@ -322,7 +343,7 @@ public partial class MainWindow
         Surface.Visibility = GraphBar.Visibility = ViewTools.Visibility = Visibility.Collapsed;
         NativeSurface.Visibility = NativeBar.Visibility = Visibility.Visible;
         Scene = null;
-        AddPageBlock.Visibility = PageLayout.Visibility = SectionBar.Visibility = Visibility.Collapsed;
+        PinView.Visibility = AddPageBlock.Visibility = PageLayout.Visibility = SectionBar.Visibility = Visibility.Collapsed;
         NativeSurface.Margin = new Thickness(0);
         NativeSurface.ShowNative(original, entry.Id);
         NativeTitle.Text = $"{entry.Title}    /    Config wiring    ·    Read-only";

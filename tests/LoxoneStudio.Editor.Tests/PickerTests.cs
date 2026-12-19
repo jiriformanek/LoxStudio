@@ -214,6 +214,8 @@ public class PickerTests
         Assert.True(server.Read.IsEnabled);
         Assert.False(server.Send.IsEnabled);
         Assert.False(server.LoadCopy.IsEnabled);
+        Assert.False(server.Restart.IsEnabled);
+        Assert.True(server.Restart.ActualWidth > 100);
         Assert.True(server.Send.ActualWidth > 100 && server.Password.ActualHeight > 20);
         Assert.False(server.Profiles.Remember.IsChecked);
         Assert.False(server.Profiles.Automatic.IsEnabled);

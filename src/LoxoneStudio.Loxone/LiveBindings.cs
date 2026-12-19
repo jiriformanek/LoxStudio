@@ -7,14 +7,20 @@ internal sealed class LiveBindings
     private readonly Dictionary<string, string> drivers;
     private readonly Dictionary<string, Guid> automatic = [];
     private readonly Dictionary<string, Guid> manual = [];
+    private readonly HashSet<string> inverted = [];
+    private readonly Dictionary<string, string[]> groups = [];
     internal string? Warning { get; }
+    internal IEnumerable<Guid> StateIds => automatic.Values.Concat(manual.Values);
 
-    internal LiveBindings(IEnumerable<(string From, string To)> wires, Dictionary<string, Guid> states)
+    internal LiveBindings(IEnumerable<(string From, string To)> wires, Dictionary<string, Guid> states,
+        HashSet<string>? invertedPins = null, Dictionary<string, string[]>? groupedPins = null)
     {
         // Never propagate an arbitrary driver onto a multi-source input.
         drivers = wires.GroupBy(w => w.To).Where(g => g.Count() == 1 && !states.ContainsKey(g.Key))
             .ToDictionary(g => g.Key, g => g.Single().From);
         automatic = states;
+        inverted = invertedPins ?? [];
+        groups = groupedPins ?? [];
     }
 
     internal LiveBindings(NativeProject project, SubgraphProgram program, PageGraph expanded, ISet<Guid> published)
@@ -56,7 +62,12 @@ internal sealed class LiveBindings
         }
     }
 
-    private string Source(string pin) => drivers.GetValueOrDefault(pin, pin);
+    private string Source(string pin)
+    {
+        var seen = new HashSet<string>();
+        while (drivers.TryGetValue(pin, out var from) && seen.Add(pin)) pin = from;
+        return pin;
+    }
     internal Guid? State(string pin)
     {
         string key = Source(pin);
@@ -81,7 +92,21 @@ internal sealed class LiveBindings
     {
         var result = new Dictionary<string, LiveValue>();
         foreach (var path in automatic.Keys.Concat(manual.Keys).Concat(drivers.Keys))
-            if (State(path) is Guid id && values.TryGetValue(id, out var value)) result[path] = value;
+            if (State(path) is Guid id && values.TryGetValue(id, out var value))
+            {
+                var source = Source(path);
+                result[path] = inverted.Contains(source) && !manual.ContainsKey(source) && value.Number.HasValue
+                    ? new(value.Active ? 0 : 1) : value;
+            }
+        foreach (var (group, members) in groups)
+        {
+            if (result.ContainsKey(group)) continue;
+            var readings = members.Select(p => result.TryGetValue(p, out var reading) ? (LiveValue?)reading : null).ToArray();
+            if (readings.All(v => v == null)) continue;
+            if (readings.Length == 1) result[group] = readings[0]!.Value;
+            else result[group] = new(readings.Any(r => r?.Active == true) ? 1 : readings.All(r => r?.Number != null) ? 0 : null,
+                string.Join("  ", readings.Select((r, i) => $"{i + 1}:{r?.Display ?? "—"}")));
+        }
         return result;
     }
 }

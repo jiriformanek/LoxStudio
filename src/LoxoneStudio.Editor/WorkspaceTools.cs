@@ -18,11 +18,13 @@ public partial class MainWindow
 
     private void FilterLibrary()
     {
+        string query = NodeSearch.Text.Trim();
         FrameworkElement? heading = null;
         foreach (FrameworkElement row in LibraryList.Children)
         {
             if (row is not Button) { heading = row; heading.Visibility = Visibility.Collapsed; continue; }
-            bool match = row.Tag is string name && name.Contains(NodeSearch.Text.Trim(), StringComparison.OrdinalIgnoreCase);
+            bool match = row.Tag is string name && name.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                (query.Length > 0 || row.Uid != "published-search-result");
             row.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
             if (heading != null && match) heading.Visibility = Visibility.Visible;
         }
@@ -65,6 +67,9 @@ public partial class MainWindow
     {
         Flush();
         string target = Surface.SelectedTarget ?? throw new InvalidDataException("Select a wire first.");
+        if (RoomAsset.IsWindow(target)) throw new InvalidDataException("Use a connector on a window reference wire. Reroute blocks carry signals.");
+        if (target.Contains(".$ref:", StringComparison.Ordinal))
+            throw new InvalidDataException("Split this port into raw pins before inserting a reroute.");
         var position = Surface.WireCenter(target);
         Edit(() => doc.Program.Functions[doc.Active] = GraphEdits.Reroute(doc.Program, doc.Active, target, position), true);
     }
@@ -202,7 +207,7 @@ public partial class MainWindow
             var tests = await Task.Run(() => ScenarioRunner.Run(SubgraphProgram.Parse(snapshot), token), token);
             token.ThrowIfCancellationRequested();
             testSummary = $"    ·    {tests.Count(t => t.Passed)}/{tests.Length} tests passed";
-            Counts.Text = $"{doc.Graph.Nodes.Count} blocks    ·    {doc.Graph.Wires.Count} wires" + testSummary;
+            Counts.Text = $"{doc.Graph.Nodes.Count} blocks    ·    {doc.DisplayWires.Count} wires" + testSummary;
             Counts.Foreground = Ink(tests.All(t => t.Passed) ? Mint : Red);
             Counts.ToolTip = string.Join("\n", tests.Select(t => t.Name + "   ·   " + t.Detail));
         }

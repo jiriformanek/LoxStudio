@@ -25,6 +25,11 @@ public partial class MainWindow
             projected = (original, doc, doc.Revision);
         }
         var scene = ComposeScene(entry);
+        scene.Present(doc.Program, individualPins);
+        PinView.Visibility = scene.HasReferences || scene.HasTypedPins ? Visibility.Visible : Visibility.Collapsed;
+        PinView.Content = individualPins ? "Compact view" : "Individual pins";
+        PinView.ToolTip = individualPins ? "Combine room signals and hide unused I/O references." :
+            "Show each signal and unused hardware ports for direct wiring.";
         PreviewFailure.Visibility = Visibility.Collapsed;
         NativeFit.Visibility = Visibility.Visible;
         HideLibrary();
@@ -166,35 +171,105 @@ public partial class MainWindow
             throw new InvalidDataException("Edit links between different native pages in Config.");
         if (target.Output || source is { Output: false } || source?.Block == target.Block)
             throw new InvalidDataException("Choose an output and an input on different nodes.");
+        if (RoomAsset.IsWindow(target.Address) || source != null && RoomAsset.IsWindow(source.Address))
+        {
+            WireWindow(source, target);
+            return;
+        }
+        if (MappingExpansion.IsPort(target.Address) || source != null && MappingExpansion.IsPort(source.Address))
+        {
+            WireMapping(source, target);
+            return;
+        }
+        // A single-channel reference can also connect directly to a native pin.
+        if (target.Members?.Length == 1 || source?.Members?.Length == 1)
+        {
+            if (source?.Members != null && target.Members != null && source.ReferenceType != target.ReferenceType)
+                throw new InvalidDataException("Connect matching room port types or use Individual pins.");
+            var old = remove == null ? null : scene.Ports[remove];
+            if (source?.Members?.Length == 1) source = source.Members[0];
+            if (target.Members?.Length == 1) target = target.Members[0];
+            if (old?.Members?.Length == 1) remove = old.Members[0].Path;
+        }
+        if (target.Members != null || source?.Members != null)
+        {
+            if (target.Members == null || source != null && (source.Members == null || source.ReferenceType != target.ReferenceType))
+                throw new InvalidDataException("Connect matching diamond pins or choose Individual pins to wire one signal.");
+            var old = remove == null ? null : scene.Ports[remove].Members;
+            var changes = target.Members.Select((pin, i) => PrepareWire(source?.Members?[i], pin, old?[i])).ToArray();
+            ChangePage(d =>
+            {
+                foreach (var change in changes) change(d);
+                doc.ForgetPageConnectors(scene.Wires.Where(w => w.To == to).Select(scene.ConnectorKey));
+            });
+        }
+        else ChangePage(PrepareWire(source, target, remove == null ? null : scene.Ports[remove]));
+        ShowBlueprint(nativePage!, target.Block, false);
+    }
+
+    private Action<PageDesign> PrepareWire(PagePort? source, PagePort target, PagePort? removing)
+    {
+        var scene = Scene!;
+        var to = target.Path;
+        var logical = scene.IndividualWires ?? scene.Wires;
         var call = scene.Blocks[target.Block].Call;
         var index = scene.Project.Index;
+        bool mapped = scene.Blocks[target.Block].Asset?.IsOutput == true;
+        string physical = target.Address;
+        if (mapped)
+        {
+            if (source == null && !Design.Feeds.ContainsKey(target.Address)) return _ => { };
+            physical = RoomAsset.OutputTarget(Design, doc.Program, original!, PageId, target.Address);
+            target = target with { Pins = [physical] };
+        }
+        // A room reference and its direct port are two views of the same
+        // destination. Transfer the existing feed, including its original drivers.
+        var alias = mapped || scene.Blocks[target.Block].Type == "OutputRef"
+            ? scene.Ports.Values.FirstOrDefault(p => scene.Blocks[p.Block].Asset?.IsOutput == true &&
+                p.Pins.Contains(physical)) : null;
+        var previousAddress = alias?.Address ?? physical;
+        if (mapped && alias != null && alias.Address != target.Address)
+            throw new InvalidDataException("This output belongs to another room item. Disconnect its wire first.");
+        if (alias != null && !mapped && source == null) return _ => { };
         string[] Drivers(string pin) => index.Connections.Where(c => c.Target.Id == pin)
             .Select(c => c.Source.Id).Except(call?.InternalSources.GetValueOrDefault(pin) ?? []).Order().ToArray();
         var current = target.Pins.Length == 0 ? [] : Drivers(target.Pins[0]);
         if (target.Pins.Any(p => !Drivers(p).SequenceEqual(current)))
             throw new InvalidDataException("These function inputs have different drivers. Check the underlying wiring.");
-        if (source is { Pins.Length: > 0 } && source.Pins.All(current.Contains) &&
-            !scene.Wires.Any(w => w.To == to && scene.Ports[w.From].Pins.Length == 0)) return;
-        var previous = Design.Feeds.GetValueOrDefault(target.Address)?.Previous ?? current;
+        if (mapped && alias == null && current.Length > 0 && source != null && !source.Pins.Order().SequenceEqual(current))
+            throw new InvalidDataException("This output already has a different driver. Check its direct wire first.");
+        if (previousAddress == target.Address && source is { Pins.Length: > 0 } && source.Pins.All(current.Contains) &&
+            !logical.Any(w => w.To == to && scene.Ports[w.From].Pins.Length == 0)) return _ => { };
+        if ((mapped || scene.Blocks[target.Block].Type == "OutputRef") && Design.LightTargets != null)
+            foreach (var link in Design.LightTargets.Values)
+            {
+                var (name, members) = link.Resolve(doc.Program, PageId);
+                if (members.Any(m => LightTarget.Reference(m, index) == index.Connectors[physical].ObjectId))
+                    throw new InvalidDataException($"This wire belongs to {name}. Choose Existing wiring only under Light or group before editing the wire.");
+            }
+        var previous = Design.Feeds.GetValueOrDefault(previousAddress)?.Previous ?? current;
         string[] desired = source == null ? [] : [source.Address];
-        if (remove != null) desired = scene.Ports[remove].Pins.Length == 0 ? [] : current.Except(scene.Ports[remove].Pins).ToArray();
+        if (removing != null) desired = removing.Pins.Length == 0 ? [] : current.Except(removing.Pins).ToArray();
         else if (current.Length > 1)
             throw new InvalidDataException("This input has several drivers. Remove one connection in Details first.");
-        ChangePage(d =>
+        return d =>
         {
-            if (source is not { Pins.Length: 0 } && previous.Order().SequenceEqual((source?.Pins ?? desired).Order()))
-                d.Feeds.Remove(target.Address);
-            else d.Feeds[target.Address] = new(previous, desired);
-            doc.ForgetPageConnectors(scene.Wires.Where(w => w.To == to && (remove == null || w.From == remove))
+            d.Feeds.Remove(previousAddress);
+            if (mapped && desired.Length > 0 || source is { Pins.Length: 0 } ||
+                !previous.Order().SequenceEqual((source?.Pins ?? desired).Order()))
+                d.Feeds[desired.Length == 0 ? physical : target.Address] = new(previous, desired);
+            doc.ForgetPageConnectors(logical.Where(w => w.To == to && (removing == null || w.From == removing.Path))
                 .Select(scene.ConnectorKey));
-        });
-        ShowBlueprint(nativePage!, target.Block, false);
+        };
     }
 
     private void OpenFunction(string id)
     {
         Flush();
         if (Scene?.Blocks.GetValueOrDefault(id)?.Call is not { } call) { Inspect(id); return; }
+        preferredLivePage = Scene.Sources[id];
+        preferredLiveCall = call.Id;
+        selectedLiveInstances.Remove(call.Name);
         ActivateBlock(id);
         if (call.Instance is int i) { ShowCall(i); return; }
         OpenDefinition(call.Name);
@@ -202,8 +277,10 @@ public partial class MainWindow
 
     private void OpenDefinition(string name)
     {
+        CaptureEditorTab();
         var entry = nativePage;
         doc.Active = name;
+        browsing = false;
         Reset();
         returnPage = entry;
         RefreshExplorer();
@@ -267,11 +344,16 @@ public partial class MainWindow
             else TitleLine(CurrentRoom?.Name ?? nativePage!.Title, "Page Blueprint");
             if (scene.Captions.Count != 0) Explain("Nodes in  ·  " + scene.Captions[SectionId] + "  /  Config " + string.Join(", ", SectionSources(SectionId).Select(k => entries.Single(e => e.Id == k).Title)));
             Explain("Select a node to edit its settings. Double-click a purple function to edit its shared logic.");
+            if (scene.HiddenIo.Count > 0)
+                Btn(Inspector, $"Show hidden I/O ({scene.HiddenIo.Count})", RestoreIo, Mint);
             var available = scene.Blocks.Values.Where(b => scene.Section(b.Id) == SectionId).ToArray();
             var functions = available.Where(b => b.Call != null).ToArray();
             if (functions.Length > 0) Heading(Inspector, $"Function calls  ·  {functions.Length}");
             foreach (var b in functions)
                 Btn(Inspector, b.Title + "  " + b.Call!.Graph.Instance.Anchor?.Name, () => FocusBlock(b.Id), "D1B4FF");
+            var assets = available.Where(b => b.Asset != null).ToArray();
+            if (assets.Length > 0) Heading(Inspector, "◇ Room references");
+            foreach (var b in assets) Btn(Inspector, b.Type + " · " + b.Title, () => FocusBlock(b.Id), "F4CA78");
             Heading(Inspector, "Native blocks");
             var filter = new TextBox { ToolTip = "Filter by name or type" };
             Inspector.Children.Add(filter);
@@ -280,7 +362,7 @@ public partial class MainWindow
             void Filter()
             {
                 list.Children.Clear();
-                foreach (var item in available.Where(o => o.Call == null).OrderBy(o => o.Type).ThenBy(o => o.Title))
+                foreach (var item in available.Where(o => o.Call == null && o.Asset == null).OrderBy(o => o.Type).ThenBy(o => o.Title))
                 {
                     string label = item.Title + "   ·   " + BlockNames.Display(item.Type);
                     if (!(label + " " + BlockNames.Search(item.Type)).Contains(filter.Text.Trim(), StringComparison.CurrentCultureIgnoreCase)) continue;
@@ -312,7 +394,9 @@ public partial class MainWindow
                 Btn(choices, "Auto", () => SetBlockSection(id, null), Mint);
             Inspector.Children.Add(choices);
         }
-        if (block.Call is { } call)
+        if (block.Asset == null) PublishedLinks(block);
+        if (block.Asset != null) InspectAsset(block.Asset);
+        else if (block.Call is { } call)
         {
             Btn(Inspector, "Open shared function  →", () => OpenFunction(id), "D1B4FF", "302941");
             if (call.Instance is int i)
@@ -320,57 +404,130 @@ public partial class MainWindow
                 focusedCall = i;
                 Btn(Inspector, "Edit hardware bindings…", () => ShowCall(i), Mint);
             }
+            NativeSettingsLinks(id, call.Blocks.Values);
             Explain("Overrides affect just this call. Clear a value to use its default.");
             var groups = new List<Action<PageDesign>>();
+            var function = doc.Program.Functions[call.Name];
+            if (call.Mapping == null && LightChoice(call) is { } light) groups.Add(light);
+            if (call.Mapping != null && Design.Assets?.GetValueOrDefault(call.Mapping.Asset) is { } mappingAsset)
+                Explain("Room mapping · " + mappingAsset.Name(doc.Program) + " assigns contacts and circuits automatically.");
+            if (call.Instance == null)
+            {
+                var bind = ControllerChoices(function, call.Id);
+                if (bind != null) groups.Add(d => bind(d.Adoptions[call.Id] = new(d.Adoptions.GetValueOrDefault(call.Id) ?? [])));
+                if (Design.WindowTables?.ContainsKey(call.Id) == true || Design.WindowRooms?.ContainsKey(call.Id) == true ||
+                    call.Graph.Blocks.Count(b => b.NativeType is "AutoJalousie" or "CentralShade") == 1)
+                    groups.Add(WindowTableChoice(call.Id));
+            }
+            foreach (var (path, branch) in call.Graph.Choices)
+                Explain(path[5..] + "   ·   " + branch);
             var inherited = new Dictionary<string, string>();
             foreach (var (path, native) in call.Blocks)
             {
                 var controller = index.Objects[native];
-                if (controller.Type is not ("AutoJalousie" or "CentralShade")) continue;
-                Heading(Inspector, BlockNames.Display(controller.Type));
-                Explain(controller.Title);
-                if (controller.Type == "CentralShade") groups.Add(ShadeGroup(native));
-                if (!doc.Program.Functions[call.Name].Nodes.TryGetValue(path[5..], out var child)) continue;
+                if (controller.Type is "AutoJalousie" or "CentralShade")
+                {
+                    Heading(Inspector, BlockNames.Display(controller.Type));
+                    Explain(controller.Title);
+                }
+                if (controller.Type == "CentralShade" && Design.WindowTables?.ContainsKey(call.Id) != true &&
+                    Design.WindowRooms?.ContainsKey(call.Id) != true)
+                {
+                    if (original!.Index.Objects.ContainsKey(native)) groups.Add(ShadeGroup(native));
+                    else Explain("Select a room, shading group or table under For each window before export.");
+                }
+                if (!function.Nodes.TryGetValue(path[5..].Split('[')[0], out var child)) continue;
                 foreach (var (key, expression) in child.Args)
                     if (expression.ValueKind == System.Text.Json.JsonValueKind.String &&
                         expression.GetString() is ['$', .. var arg] &&
                         original!.Hardware.Port(native, key)?.DefaultValue is string setting)
-                        inherited[arg] = setting;
+                        inherited[arg] = inherited.TryGetValue(arg, out var previous) && previous != setting ? "varies by block" : setting;
             }
-            var args = Arguments(doc.Program.Functions[call.Name].Parameters, call.Graph.Instance.Args, false, inherited: inherited);
-            if (doc.Program.Functions[call.Name].Parameters.Count > 0 || groups.Count > 0)
+            var storedArgs = call.Instance is int instanceIndex ? doc.Program.Instances[instanceIndex].Args :
+                Design.Nodes.GetValueOrDefault(call.Id)?.Args ?? call.Graph.Instance.Args;
+            var storedSignals = call.Instance is int signalIndex ? doc.Program.Instances[signalIndex].PublishedOverrides :
+                Design.Nodes.GetValueOrDefault(call.Id)?.PublishedOverrides;
+            var signalOverrides = PublishedOverrideFields(function, storedSignals);
+            var parameters = WindowCallParameters(call, function, storedArgs);
+            if (call.Mapping != null && MappingExpansion.Find(function) is { } mapped)
+                parameters = parameters.Where(p => p.Key != mapped.Expansion.SourceCount && p.Key != mapped.Expansion.TargetCount).ToDictionary();
+            var args = Arguments(parameters, storedArgs,
+                false, inherited: inherited);
+            if (function.Parameters.Count > 0 || groups.Count > 0 || function.PublishedInputs?.Count > 0)
                 PageForm(d =>
                 {
                     args(call.Instance is int idx ? doc.Program.Instances[idx].Args : d.Nodes[call.Id].Args);
+                    if (function.PublishedInputs?.Count > 0)
+                    {
+                        if (call.Instance is int instance) doc.SetPage(instance, doc.Program.Instances[instance] with { PublishedOverrides = signalOverrides() });
+                        else d.Nodes[call.Id] = d.Nodes[call.Id] with { PublishedOverrides = signalOverrides() };
+                    }
                     foreach (var read in groups) read(d);
                 });
         }
         else
         {
             var obj = index.Objects[id];
+            InspectHouseIo(obj);
+            if (HouseReference.Supported(obj)) DeviceAppLink(id, id);
+            NativeSettingsLinks(id, [id]);
             if (obj.ReferenceId is string device && index.Objects.TryGetValue(device, out var hardware))
                 Explain($"Device   ·   {hardware.Type}\n{hardware.Title}");
             var title = Field("Block title", obj.Title);
             var fields = new List<Action<PageDesign>>();
             if (obj.Type == "CentralShade") fields.Add(ShadeGroup(id));
+            if (obj.Type == "LightController2" && LightChoice(id, block.Ports.Where(p => p.Output &&
+                p.Name.StartsWith("AQ", StringComparison.Ordinal)).Select(p => p.Name).ToArray(), true) is { } light)
+                fields.Add(light);
             var node = scene.Project.CopyPage(PageId).Elements("C").Single(n => (string?)n.Attribute("U") == id);
+            void AttributeField(string key, string caption, string initial, string tip)
+            {
+                var input = Field(caption, initial);
+                input.Tag = key;
+                input.ToolTip = tip;
+                fields.Add(d =>
+                {
+                    if (input.Text == initial) return;
+                    var settings = d.BlockProperties ??= [];
+                    if (!settings.TryGetValue(id, out var values)) settings.Add(id, values = []);
+                    values[key] = input.Text.Trim();
+                });
+            }
+            if (obj.Type == "PulseAt")
+            {
+                Heading(Inspector, "Schedule");
+                if (NativeProperties.Daily(node))
+                    AttributeField("Sec", "Time of day", TimeOnly.FromTimeSpan(TimeSpan.FromSeconds((int?)node.Attribute("Sec") ?? 0))
+                        .ToString("HH:mm:ss", CultureInfo.InvariantCulture), "Local time in 24-hour format, for example 22:00 or 22:00:30.");
+                else Explain("This schedule uses a date or special event. Edit its trigger in Loxone Config.");
+            }
+            if (obj.Type == "Radio") Heading(Inspector, "Radio buttons");
             var spec = Primitive.Names.Contains(obj.Type) ? Primitive.Get(obj.Type) : null;
             foreach (var pin in node.Elements("Co"))
             {
                 var key = (string)pin.Attribute("K")!;
                 var token = (string)pin.Attribute("U")!;
                 string? value = (string?)pin.Attribute("Def");
+                var option = NativeProperties.Setting(obj.Type, key);
                 if (decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _) ||
-                    value == null && spec?.Parameters.ContainsKey(key) == true && key != "Remanence")
+                    value == null && (spec?.Parameters.ContainsKey(key) == true || option != null && obj.Type != "AutoJalousie") && key != "Remanence")
                 {
-                    var display = obj.Type == "AutoJalousie" && ShadingSettings.Fields.TryGetValue(key, out var option)
-                        ? option.Caption + "  ·  " + key : key;
-                    var box = Field(display, value ?? "");
+                    var box = option == null ? Field(key, value ?? "") : PropertyField(key, option,
+                        option.Options == null ? value ?? "" : Design.Defaults.GetValueOrDefault(token) ?? "",
+                        original!.Index.Connectors.GetValueOrDefault(token)?.DefaultValue ??
+                            (obj.Type == "Radio" ? key == "Mode" ? "0" : "8" : null));
+                    if (option != null && pin.Elements("In").Any())
+                    {
+                        box.IsEnabled = false;
+                        Explain("Wired in Config · edit the driver.");
+                    }
+                    var before = PropertyInput.Read(box);
                     fields.Add(d =>
                     {
-                        if (box.Text == (value ?? "")) return;
-                        if (box.Text.Trim() == "") d.Defaults.Remove(token);
-                        else d.Defaults[token] = box.Text.Trim().Replace(',', '.');
+                        var next = PropertyInput.Read(box);
+                        if (next == before) return;
+                        if (next == "") d.Defaults.Remove(token);
+                        else d.Defaults[token] = next.Replace(',', '.');
                     });
                 }
                 if (key == "Remanence" || pin.Attribute("Inv") != null ||
@@ -383,6 +540,13 @@ public partial class MainWindow
                     Inspector.Children.Add(check);
                     fields.Add(d => { if (previous != check.IsChecked) d.Inverted[token] = check.IsChecked == true; });
                 }
+            }
+            if (obj.Type == "Radio")
+            {
+                Heading(Inspector, "Output labels");
+                for (int n = 1; n <= 9; n++)
+                    AttributeField("T" + n, n == 9 ? "All off" : "Output " + n, (string?)node.Attribute("T" + n) ?? "",
+                        "Name shown in the Loxone app. Clear to remove this label.");
             }
             PageForm(d =>
             {
@@ -401,7 +565,8 @@ public partial class MainWindow
             string text = (output ? a.Name + " → " : b.Name + " ← ") + scene.Blocks[peer.Block].Title + "." + peer.Name;
             var row = new DockPanel();
             Inspector.Children.Add(row);
-            var remove = Btn(row, "×", () => WireOnPage(null, wire.To, wire.From), Red, tip: "Disconnect");
+            var remove = Btn(row, "×", () => WireOnPage(null, wire.To, wire.From), Red,
+                tip: b.Members != null ? "Disconnect all signals in this port" : "Disconnect");
             if (scene.Sources[a.Block] != scene.Sources[b.Block]) remove.Visibility = Visibility.Collapsed;
             DockPanel.SetDock(remove, Dock.Right);
             var link = Btn(row, "", () => FocusBlock(peer.Block), tip: text);
@@ -413,7 +578,7 @@ public partial class MainWindow
             bool outgoing = scene.Owners.GetValueOrDefault(wire.Source.ObjectId) == id;
             if (!outgoing && scene.Owners.GetValueOrDefault(wire.Target.ObjectId) != id) continue;
             var peer = outgoing ? wire.Target : wire.Source;
-            if (scene.Owners.ContainsKey(peer.ObjectId)) continue;
+            if (scene.Owners.ContainsKey(peer.ObjectId) || scene.HiddenIo.ContainsKey(peer.ObjectId)) continue;
             var item = index.Objects[peer.ObjectId];
             var dest = entries.FirstOrDefault(e => e.Id != null && e.Id == item.ParentId);
             string caption = (outgoing ? "→ " : "← ") + BlueprintCanvas.BlockTitle(index, item) + "." + peer.Key;
@@ -421,7 +586,7 @@ public partial class MainWindow
             else Btn(Inspector, dest.Title + "  " + caption, () =>
             {
                 OpenPage(dest);
-                var other = Scene!.Owners[item.Id];
+                if (!Scene!.Owners.TryGetValue(item.Id, out var other)) return;
                 InspectPage(other);
                 NativeSurface.Reveal(other);
             }, "B2D3F9");
@@ -432,7 +597,9 @@ public partial class MainWindow
     {
         if (ids.Any(id => IsHardwareReference(Scene!, id)))
         {
-            Explain("Hardware references are managed in Config. Deselect them to delete other blocks.");
+            if (ids.All(Scene!.UnusedIo))
+                Btn(Inspector, "Hide in Studio", DeletePageSelection, Mint, tip: "Hide unused references without changing hardware or Config wiring. Del");
+            else Explain("Only unused I/O references can be hidden. Disconnect direct wires or select unused references separately.");
             return;
         }
         var button = Btn(Inspector, ids.Length == 1 ? "Delete block" : $"Delete {ids.Length} blocks",
@@ -441,7 +608,8 @@ public partial class MainWindow
     }
 
     private static bool IsHardwareReference(PageScene scene, string id) =>
-        scene.Blocks[id].Call == null && scene.Project.Index.Objects[id].ReferenceId != null;
+        scene.Blocks[id].Call == null && (scene.Blocks[id].Type is "InputRef" or "OutputRef" or "OutputRefLM" ||
+            scene.Project.Index.Objects.GetValueOrDefault(id)?.ReferenceId != null);
 
     internal void DeletePageSelection()
     {
@@ -453,7 +621,10 @@ public partial class MainWindow
         Flush();
         var scene = Scene!;
         if (ids.Any(id => IsHardwareReference(scene, id)))
-            throw new InvalidDataException("Deselect hardware references before deleting blocks. Manage hardware in Config.");
+        {
+            HideIo(ids);
+            return;
+        }
 
         var selectedIds = ids.ToHashSet();
         var layoutKeys = new HashSet<string>();
@@ -474,14 +645,29 @@ public partial class MainWindow
                     string local = scene.Key(id);
                     design.Layout.Remove(local);
                     layoutKeys.Add(block.Call == null ? id : source + "/" + local);
+                    if (block.Asset is { } asset)
+                    {
+                        design.Assets?.Remove(id);
+                        if (asset.Kind == RoomAsset.Mapping && design.MappingBindings != null)
+                            foreach (var key in design.MappingBindings.Where(p => p.Value == id).Select(p => p.Key).ToArray())
+                                design.MappingBindings.Remove(key);
+                        calls.Add(id);
+                        if (asset.Kind is "Windows" or RoomAsset.Group)
+                            foreach (var key in design.Nodes.Keys.Where(key => asset.Selected(design, key)))
+                                RoomAsset.ClearWindow(design, key);
+                        continue;
+                    }
                     if (block.Call is { } call)
                     {
                         calls.Add(local);
+                        design.LightTargets?.Remove(local);
+                        design.MappingBindings?.Remove(local);
                         if (call.Instance is int instance) instances.Add(instance);
                         else
                         {
                             design.Nodes.Remove(local);
                             design.Adoptions.Remove(local);
+                            RoomAsset.ClearWindow(design, local);
                         }
                         // A call can wrap existing controllers. Release those back to
                         // Config and delete the logic it owns, including adopted gates.
@@ -494,6 +680,7 @@ public partial class MainWindow
                     }
                     else
                     {
+                        design.LightTargets?.Remove(id);
                         var key = design.Nodes.Keys.FirstOrDefault(k => PageCompiler.NativeId(source, k) == id);
                         if (key != null) design.Nodes.Remove(key);
                         parts.Add(id);
@@ -503,6 +690,8 @@ public partial class MainWindow
                 {
                     if (original!.Index.Objects.TryGetValue(part, out var native)) design.Removed[part] = native.Type;
                     design.Titles.Remove(part);
+                    design.BlockProperties?.Remove(part);
+                    design.Schedules?.Remove(part);
                     design.ShadeGroups?.Remove(part);
                     design.Layout.Remove(part);
                     layoutKeys.Add(part);
@@ -517,7 +706,8 @@ public partial class MainWindow
                     if (Removed(target, ".in.")) { design.Feeds.Remove(target); continue; }
                     var remaining = feed.Sources.Where(s => !Removed(s, ".out.")).ToArray();
                     if (remaining.Length == feed.Sources.Length) continue;
-                    if (remaining.Order().SequenceEqual(feed.Previous.Order())) design.Feeds.Remove(target);
+                    if (remaining.Length == 0 && target.StartsWith(RoomAsset.Prefix, StringComparison.Ordinal) ||
+                        remaining.Order().SequenceEqual(feed.Previous.Order())) design.Feeds.Remove(target);
                     else design.Feeds[target] = feed with { Sources = remaining };
                 }
             }
@@ -534,11 +724,16 @@ public partial class MainWindow
         Say(ids.Length == 1 ? "Block deleted   ·   Ctrl+Z to undo" : $"{ids.Length} blocks deleted   ·   Ctrl+Z to undo", Mint);
     }
 
-    private const string RoomShadeTemplate = "Room Shade";
-
-    private Dictionary<string, Subgraph> ShadeTemplate()
+    private static readonly Dictionary<string, (string File, string Keywords, string Tip)> RoomTemplates = new()
     {
-        var library = LoadTemplate("shade-control.json");
+        ["Room Shade"] = ("shade-control.json", "Shading blinds", "Two buttons and two motor outputs. Uses an existing Automatic Shading controller."),
+        ["Room Lighting"] = ("room-lighting.json", "lights timer auto off motion presence", "Configurable button contacts and lighting circuits with timed or motion-aware shutoff. Uses an existing Lighting Controller."),
+        ["Wall Heating"] = ("wall-heating.json", "heater radiator towel rail boost heating", "Scheduled and manual wall heating with optional floor dependency and timed fast heating.")
+    };
+
+    private Dictionary<string, Subgraph> TemplateDefinitions(string root)
+    {
+        var library = LoadTemplate(RoomTemplates[root].File);
         var additions = new Dictionary<string, Subgraph>();
         void Include(string name)
         {
@@ -546,21 +741,71 @@ public partial class MainWindow
             foreach (var child in library.Functions[name].Nodes.Values)
                 if (child.Call != null) Include(child.Call);
         }
-        Include(RoomShadeTemplate);
+        Include(root);
         return additions;
     }
 
     private void AddDefinitions(Dictionary<string, Subgraph> additions)
     {
         foreach (var (name, graph) in additions) doc.Program.Functions.Add(name, graph);
+        ReferencePort.Upgrade(doc.Program);
+    }
+
+    private Action<Dictionary<string, string>>? ControllerChoices(Subgraph function, string? callId)
+    {
+        var choices = new Dictionary<string, ComboBox>();
+        var current = callId == null ? null : Design.Adoptions.GetValueOrDefault(callId);
+        foreach (var (key, node) in function.Nodes)
+        {
+            if (node.Native == null || !Primitive.Get(node.Native).Imported ||
+                node.When == null && node.Native != "CentralShade") continue;
+            string path = "root." + key;
+            var saved = current?.GetValueOrDefault(path);
+            var options = new Dictionary<string, string> { [""] = "Unassigned" };
+            foreach (var obj in original!.Index.Objects.Values.Where(o => o.ParentId == PageId && o.Type == node.Native &&
+                         (node.Adopt?.Id == null || node.Adopt.Id == o.Id) && (node.Adopt?.Title == null || node.Adopt.Title == o.Title)))
+            {
+                if (Design.Removed.ContainsKey(obj.Id))
+                {
+                    if (node.Native == "CentralShade") options["@reuse:" + obj.Id] = "Reuse removed group · " + obj.Title;
+                }
+                else if (obj.Id == saved || Scene!.Blocks.GetValueOrDefault(obj.Id) is { Call: null })
+                    options[obj.Id] = obj.Title;
+            }
+            if (node.Native == "CentralShade" && node.Adopt?.Id == null && node.Adopt?.Title == null)
+                options[PageCompiler.NewShadingGroup] = "+ New Central Shading";
+            Heading(Inspector, (node.When is { } guard ? guard.Parameter + " = " + (guard.Value ? "true" : "false") :
+                key) + " · " + BlockNames.Display(node.Native));
+            var pick = new ComboBox { ItemsSource = options, DisplayMemberPath = "Value", SelectedValuePath = "Key",
+                SelectedValue = saved ?? (options.Count == 2 && !options.Last().Key.StartsWith('@') ? options.Last().Key : "") };
+            pick.SetResourceReference(StyleProperty, "HousePicker");
+            if (callId != null) pick.SelectionChanged += (_, _) => { pending = true; UpdateTitle(); };
+            Inspector.Children.Add(pick);
+            if (options.Keys.Any(k => k.StartsWith("@reuse:", StringComparison.Ordinal)))
+                Explain("Reusing a removed group keeps its assigned blinds and clears its old commands.");
+            if (options.ContainsKey(PageCompiler.NewShadingGroup))
+                Explain("For a new group, assign windows under For each window after placing the call.");
+            choices.Add(path, pick);
+        }
+        if (choices.Count == 0) return null;
+        return bindings =>
+        {
+            foreach (var (path, pick) in choices)
+                if (pick.SelectedValue is string { Length: > 0 } id) bindings[path] = id;
+                else bindings.Remove(path);
+        };
     }
 
     private void ConfigureCall(string name, NodePosition at, Point origin)
     {
-        var additions = name == RoomShadeTemplate && !doc.Program.Functions.ContainsKey(name) ? ShadeTemplate() : [];
+        var additions = RoomTemplates.ContainsKey(name) && !doc.Program.Functions.ContainsKey(name) ? TemplateDefinitions(name) : [];
         var functions = doc.Program.Functions.Concat(additions).ToDictionary();
         var function = functions[name];
-        var required = function.Parameters.Where(p => p.Value.Required).ToDictionary();
+        // A guarded native controller may require a different Config binding.
+        // Ordinary guarded logic can use its parameter defaults on placement.
+        var guards = function.Nodes.Values.Where(n => n.When != null && n.Native != null && Primitive.Get(n.Native).Imported)
+            .Select(n => n.When!.Parameter).ToHashSet();
+        var required = function.Parameters.Where(p => p.Value.Required || guards.Contains(p.Key)).ToDictionary();
         var choices = new Dictionary<string, PageBlock[]>();
         void Header()
         {
@@ -584,12 +829,14 @@ public partial class MainWindow
             // Probe the structure only. Never persist placeholder parameter values.
             var probe = new PageCall(nativePage!.Title, name, [], [])
             {
-                Args = required.ToDictionary(p => p.Key, p => BlueprintDocument.Value(
+                Args = required.Where(p => p.Value.Required).ToDictionary(p => p.Key, p => BlueprintDocument.Value(
                     p.Value.Type == Core.SignalKind.Boolean ? "false" : "1", p.Value.Type))
             };
             var graph = SubgraphCompiler.Preview(doc.Program with { Functions = functions, Instances = [probe], Optimize = false }, true).Single();
-            foreach (var block in graph.Blocks.Where(b => Primitive.Get(b.NativeType).Imported))
+            foreach (var block in graph.Blocks.Where(b => Primitive.Get(b.NativeType).Imported && !b.CreateConfigurable))
             {
+                if (function.Nodes.GetValueOrDefault(block.Path[5..]) is { } child &&
+                    (child.When != null || child.Native == "CentralShade")) continue;
                 var options = Scene!.Blocks.Values.Where(b => Scene.Sources[b.Id] == PageId && b.Call == null &&
                     b.Type == block.NativeType && (block.Adopt?.Id == null || b.Id == block.Adopt.Id) &&
                     (block.Adopt?.Title == null || b.Title == block.Adopt.Title)).ToArray();
@@ -597,7 +844,8 @@ public partial class MainWindow
                     throw new InvalidDataException($"No available {BlockNames.Display(block.NativeType)} on {nativePage.Title}. Choose another Config page or add a controller in Config.");
                 choices.Add(block.Path, options);
             }
-            if (required.Count == 0 && choices.Values.All(c => c.Length == 1))
+            if (required.Count == 0 && choices.Values.All(c => c.Length == 1) &&
+                !function.Nodes.Values.Any(n => n.Native == "CentralShade"))
             {
                 Place(new(Call: name), at, choices.ToDictionary(p => p.Key, p => p.Value[0].Id), additions);
                 Say($"Added {name}. Edit overrides in Details. Ctrl+Z undoes placement.", Mint);
@@ -618,6 +866,7 @@ public partial class MainWindow
         Header();
         var node = new Node(Call: name);
         var args = Arguments(required, node.Args, false);
+        var controllers = ControllerChoices(function, null);
         foreach (var field in Inspector.Children.OfType<TextBox>())
             field.TextChanged += (_, _) => { pending = false; UpdateTitle(); };
         var bindings = new Dictionary<string, ComboBox>();
@@ -636,6 +885,7 @@ public partial class MainWindow
                 args(node.Args);
                 var selected = bindings.ToDictionary(p => p.Key, p => (p.Value.SelectedItem as PageBlock)?.Id ??
                     throw new InvalidDataException("Choose the matching native controller."));
+                controllers?.Invoke(selected);
                 Place(node, at, selected, additions);
             }
             catch (InvalidDataException ex) { Error(ex.Message); }
@@ -650,15 +900,7 @@ public partial class MainWindow
         {
             if (additions != null) AddDefinitions(additions);
             d.Nodes.Add(key, node);
-            if (Scene!.Room != null && CurrentRoom is { } room && Scene.Captions.ContainsKey(SectionId))
-            {
-                string block = node.Call != null ? PageId + "/" + id : id;
-                SetRoomView(room with {
-                    BlockSections = new Dictionary<string, string>(room.BlockSections ?? []) { [block] = SectionId },
-                    RoomLayout = new Dictionary<string, NodePosition>(room.RoomLayout ?? []) { [block] = at }
-                });
-            }
-            else d.Layout[id] = at;
+            PlacePosition(d, id, node.Call != null ? PageId + "/" + id : id, at);
             if (bindings.Count > 0) d.Adoptions[key] = bindings;
         });
         string display = node.Call != null && (Scene!.Room != null || Scene.Captions.Count > 0) ? PageId + "/" + id : id;

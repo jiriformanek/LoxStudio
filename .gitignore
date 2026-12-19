@@ -1,6 +1,8 @@
 /.tools/
 /Sample/
 /Build/
+**/House-Workspace.json
+/tests/LoxoneStudio.Editor.Tests/StudioViews.Private.cs
 *.loxstudio
 sps_*.zip
 *.[Ll][Oo][Xx][Oo][Nn][Ee]*

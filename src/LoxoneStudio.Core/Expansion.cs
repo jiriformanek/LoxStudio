@@ -3,7 +3,13 @@ namespace LoxoneStudio.Core;
 public sealed record Storage(string Path, SignalKind Kind, Scope Scope, bool Remanent);
 public sealed record Block(string Path, string NativeType);
 public sealed record ExpandedGraph(IReadOnlyList<Block> Blocks, IReadOnlyList<Wire> Wires,
-    IReadOnlyList<Storage> Storage);
+    IReadOnlyList<Storage> Storage)
+{
+    // Resolved function-boundary aliases for editor debugging. The native
+    // graph still consists exclusively of the flattened blocks and wires.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyDictionary<string, string> SignalSources { get; init; } = new Dictionary<string, string>();
+}
 
 /// <summary>Expand fixed arrays, structures and functions before native code generation.</summary>
 public static class Expansion
@@ -191,20 +197,31 @@ public static class Expansion
         public ExpandedGraph Finish()
         {
             var wires = new List<Wire>();
-            foreach (var sink in sinks)
+            var aliases = new Dictionary<string, string>();
+            string? Resolve(string target, bool required)
             {
-                var source = drivers[sink];
+                var source = drivers[target];
                 var seen = new HashSet<string>();
                 while (boundaries.Contains(source))
                 {
-                    if (!seen.Add(source)) throw new InvalidDataException($"Circular function wiring at {source}.");
+                    if (!seen.Add(source))
+                    {
+                        if (required) throw new InvalidDataException($"Circular function wiring at {source}.");
+                        return null;
+                    }
                     if (!drivers.TryGetValue(source, out var previous))
-                        throw new InvalidDataException($"Unconnected function pin {source}.");
+                    {
+                        if (required) throw new InvalidDataException($"Unconnected function pin {source}.");
+                        return null;
+                    }
                     source = previous;
                 }
-                wires.Add(new(source, sink));
+                return source;
             }
-            return new(blocks.AsReadOnly(), wires.AsReadOnly(), storage.AsReadOnly());
+            foreach (var sink in sinks) wires.Add(new(Resolve(sink, true)!, sink));
+            foreach (var target in drivers.Keys)
+                if (Resolve(target, false) is string source) aliases.Add(target, source);
+            return new(blocks.AsReadOnly(), wires.AsReadOnly(), storage.AsReadOnly()) { SignalSources = aliases };
         }
     }
 }

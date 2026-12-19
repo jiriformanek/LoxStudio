@@ -41,12 +41,19 @@ internal sealed partial record Primitive
         static Primitive Existing(string type, string inputs, string outputs)
         {
             static Field[] Pins(string fields) => fields.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                .Select(s => s.StartsWith('#') ? new Field(s[1..], new Scalar(SignalKind.Number)) : Port(s)).ToArray();
+                .Select(s => s[0] switch
+                {
+                    '#' => new Field(s[1..], new Scalar(SignalKind.Number)),
+                    '$' => new Field(s[1..], new Scalar(SignalKind.Text)),
+                    _ => Port(s.Replace('_', ' '))
+                }).ToArray();
             var block = new NativeBlock(type, Pins(inputs), Pins(outputs));
-            return new(block, [], block.Inputs.Concat(block.Outputs).Select(f => f.Name).ToArray(), [],
+            return new(block, [], block.Inputs.Concat(block.Outputs).Select(f => f.Name).ToArray(), ControllerSettings.Parameters(type),
                 Imported: true, PreserveUnused: true);
         }
         yield return Existing("IRoomcontrol", "#Temp Window Comfort Save Move Stop", "#AQ Q Qs");
+        yield return Existing("MusicPlayer", "VolUp VolDown #Volume Tg Play Pause Prev Next #Fav $TTS Reset Buzzer",
+            "#OutAudio #OutAudioL #OutAudioR #OutAudioSub OutActive #OutVolume");
         yield return Existing("HeatIRoomController2", "#Temp Window Comfort Save Move #TempO #InCo2 #InHumid", "#AQh #AQc Qs");
         yield return Existing("HVACController", "#Temp Boost Stop HeatAvailable CoolAvailable ManualHeat",
             "OutHeat1 OutHeat2 OutCool1 OutCool2 OutFan OutFilter #OutAverageTemp OutError");
@@ -58,7 +65,25 @@ internal sealed partial record Primitive
         yield return Existing("PushButton", "InputTrigger On Reset InputDisable", "Q Qon Qoff");
         yield return Existing("PButtonT", "InputTrigger Reset InputDisable", "Q");
         yield return Existing("DayTimer", "InputTrigger Reset", "#AQ Qon Qoff");
+        yield return Existing("DigitalDayTimer", "InputTrigger Reset", "AQ Qon Qoff") with
+        { Imported = false, Parameters = ControllerSettings.Parameters("DayTimer"),
+          Keys = ["InputTrigger", "Reset", "Remanence", "AQ", "Qon", "Qoff"] };
+        yield return Existing("AppSwitch", "InputTrigger On Reset InputDisable", "Q Qon Qoff") with
+        { Imported = false, Keys = ["InputTrigger", "On", "Reset", "InputDisable", "Remanence", "Q", "Qon", "Qoff"] };
+        yield return Existing("AppPulse", "InputTrigger Reset InputDisable", "Q") with
+        { Imported = false, Parameters = ControllerSettings.Parameters("PButtonT"),
+          Keys = ["InputTrigger", "Reset", "InputDisable", "Remanence", "Time", "Q"] };
         yield return Existing("PresenceDetector", "InputActivate InputExtend InputTrigger InputReset", "OutputPresence OutputActive OutputOn OutputOff");
+        yield return Existing("PulseAt", "InputDisable", "Q");
+        yield return Existing("Radio", "InputTrigger_1 InputTrigger_2 InputTrigger_3 InputTrigger_4 InputTrigger_5 InputTrigger_6 InputTrigger_7 InputTrigger_8 InputTriggerP InputTriggerM #InputSel Reset InputDisable",
+            "Q1 Q2 Q3 Q4 Q5 Q6 Q7 Q8 #AQ");
+        yield return Existing("AlarmClock", "Acknowledge Snooze Deactivate Reset", "QTa QTe Qa Qat QTp QMe #AQs");
+        yield return Existing("PulseGen", "InputEnable InputInvert", "Q");
+        yield return Existing("Switch2Button", "InputTrigger On Reset InputDisable", "Q Qon Qoff");
+        yield return Existing("CentralMusic", "Trigger PowerOn PowerOff VolPlus VolMinus #Volume Play Pause Stop NextSong PrevSong Mute Reset $TTS", "OutActive");
+        yield return Existing("Irrigation", "A Reset", "Qp Qv1 Qv2 Qv3 Qv4 Qv5 Qv6 Qv7 Qv8 #AQv");
+        yield return Existing("Door", "Trigger Open Close IsOpen IsClosed InputStop InputDisable", "OutputTrigger OutputOpen OutputClose OutputActive #OutputPos Light");
+        yield return Existing("Doorcontroller", "TriggerFan Reset", "Qb Q1 Q2 Q3");
         yield return Existing("LightController", "I1 I2 I3 I4 I5 I6 I7 I8 On Reset Move #Brightness",
             "#AQ1 #AQ2 #AQ3 #AQ4 #AQ5 #AQ6 #AQ7 #AQ8");
         yield return Existing("Avg", "#Input Reset", "#AQ");

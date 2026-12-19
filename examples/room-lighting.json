@@ -1,0 +1,841 @@
+{
+  "functions": {
+    "Room Lighting": {
+      "category": "Lighting",
+      "inputs": {
+        "brightness": "Number",
+        "motion": "Boolean"
+      },
+      "inputGroups": {
+        "Button": "Button",
+        "Button2": "Button",
+        "Button3": "Button",
+        "Button4": "Button"
+      },
+      "groupFields": {
+        "in.Button": [
+          "first",
+          "second"
+        ],
+        "out.Light1": [
+          "Main__on"
+        ],
+        "out.Light2": [
+          "Wall__on"
+        ],
+        "in.Button2": [
+          "contact3",
+          "contact4"
+        ],
+        "in.Button3": [
+          "contact5",
+          "contact6"
+        ],
+        "in.Button4": [
+          "contact7",
+          "contact8"
+        ]
+      },
+      "outputs": {},
+      "outputGroups": {
+        "Light1": "Light",
+        "Light2": "Light",
+        "Light3": "Light",
+        "Light4": "Light",
+        "Light5": "Light",
+        "Light6": "Light",
+        "Light7": "Light",
+        "Light8": "Light",
+        "Light9": "Light",
+        "Light10": "Light",
+        "Light11": "Light",
+        "Light12": "Light",
+        "Light13": "Light",
+        "Light14": "Light",
+        "Light15": "Light",
+        "Light16": "Light",
+        "Light17": "Light",
+        "Light18": "Light",
+        "Light19": "Light",
+        "Light20": "Light"
+      },
+      "parameters": {
+        "autoOff": {
+          "type": "Boolean",
+          "default": false,
+          "caption": "Auto turn off",
+          "help": "Switch all configured circuits off when the timeout expires. Turning all lights off cancels it."
+        },
+        "autoOffAfter": {
+          "type": "Duration",
+          "default": 1800,
+          "caption": "Turn off after",
+          "help": "Seconds since motion ended, or since the first light turned on in rooms without a sensor."
+        },
+        "useMotion": {
+          "type": "Boolean",
+          "default": false,
+          "connectedInput": "motion",
+          "caption": "Use motion sensor",
+          "help": "Automatic uses the motion input when wired. Off uses a fixed timeout."
+        },
+        "buttonCount": {
+          "type": "Number",
+          "default": 2,
+          "caption": "Button contacts",
+          "help": "Number of independent native button inputs. Connect a single contact, multiple buttons, or split the structured ports to wire custom inputs.",
+          "options": {
+            "1": "1",
+            "2": "2",
+            "3": "3",
+            "4": "4",
+            "5": "5",
+            "6": "6",
+            "7": "7",
+            "8": "8"
+          }
+        },
+        "lightCount": {
+          "type": "Number",
+          "default": 2,
+          "caption": "Lighting circuits",
+          "help": "Number of native lighting outputs exposed by this call. One circuit can drive a single light or several lights.",
+          "options": {
+            "1": "1",
+            "2": "2",
+            "3": "3",
+            "4": "4",
+            "5": "5",
+            "6": "6",
+            "7": "7",
+            "8": "8",
+            "9": "9",
+            "10": "10",
+            "11": "11",
+            "12": "12",
+            "13": "13",
+            "14": "14",
+            "15": "15",
+            "16": "16",
+            "17": "17",
+            "18": "18",
+            "19": "19",
+            "20": "20"
+          }
+        },
+        "motionOn": {
+          "type": "Boolean",
+          "default": false,
+          "caption": "Turn on with motion",
+          "help": "Activate the lighting controller's configured motion mood when movement is detected and its brightness threshold permits it. Requires a motion input."
+        }
+      },
+      "nodes": {
+        "controller": {
+          "native": "LightController2"
+        },
+        "timer": {
+          "call": "Light Timeout",
+          "when": {
+            "parameter": "autoOff",
+            "value": true
+          },
+          "args": {
+            "delay": "$autoOffAfter",
+            "useMotion": "$useMotion",
+            "lightCount": "$lightCount"
+          }
+        },
+        "mapping": {
+          "native": "ExpandMapping",
+          "expansion": {
+            "type": "Lighting",
+            "sources": {
+              "Toggle": [
+                "first",
+                "second",
+                "contact3",
+                "contact4",
+                "contact5",
+                "contact6",
+                "contact7",
+                "contact8"
+              ]
+            },
+            "targets": [
+              "Main__on",
+              "Wall__on",
+              "Light3__on",
+              "Light4__on",
+              "Light5__on",
+              "Light6__on",
+              "Light7__on",
+              "Light8__on",
+              "Light9__on",
+              "Light10__on",
+              "Light11__on",
+              "Light12__on",
+              "Light13__on",
+              "Light14__on",
+              "Light15__on",
+              "Light16__on",
+              "Light17__on",
+              "Light18__on",
+              "Light19__on",
+              "Light20__on"
+            ],
+            "sourceCount": "buttonCount",
+            "targetCount": "lightCount"
+          }
+        },
+        "motionActivation": {
+          "native": "Reroute",
+          "label": "Motion activation",
+          "when": {
+            "parameter": "motionOn",
+            "value": true
+          }
+        }
+      },
+      "wires": [
+        {
+          "from": "mapping.out.first",
+          "to": "controller.in.I1"
+        },
+        {
+          "from": "mapping.out.second",
+          "to": "controller.in.I2"
+        },
+        {
+          "from": "in.brightness",
+          "to": "controller.in.Brightness"
+        },
+        {
+          "from": "controller.out.AQ1",
+          "to": "mapping.in.Main__on"
+        },
+        {
+          "from": "controller.out.AQ2",
+          "to": "mapping.in.Wall__on"
+        },
+        {
+          "from": "controller.out.AQ1",
+          "to": "timer.in.main"
+        },
+        {
+          "from": "controller.out.AQ2",
+          "to": "timer.in.wall"
+        },
+        {
+          "from": "in.motion",
+          "to": "timer.in.motion"
+        },
+        {
+          "from": "timer.out.reset",
+          "to": "controller.in.Reset"
+        },
+        {
+          "from": "mapping.out.contact3",
+          "to": "controller.in.I3"
+        },
+        {
+          "from": "mapping.out.contact4",
+          "to": "controller.in.I4"
+        },
+        {
+          "from": "mapping.out.contact5",
+          "to": "controller.in.I5"
+        },
+        {
+          "from": "mapping.out.contact6",
+          "to": "controller.in.I6"
+        },
+        {
+          "from": "mapping.out.contact7",
+          "to": "controller.in.I7"
+        },
+        {
+          "from": "mapping.out.contact8",
+          "to": "controller.in.I8"
+        },
+        {
+          "from": "controller.out.AQ3",
+          "to": "mapping.in.Light3__on"
+        },
+        {
+          "from": "controller.out.AQ3",
+          "to": "timer.in.light3"
+        },
+        {
+          "from": "controller.out.AQ4",
+          "to": "mapping.in.Light4__on"
+        },
+        {
+          "from": "controller.out.AQ4",
+          "to": "timer.in.light4"
+        },
+        {
+          "from": "controller.out.AQ5",
+          "to": "mapping.in.Light5__on"
+        },
+        {
+          "from": "controller.out.AQ5",
+          "to": "timer.in.light5"
+        },
+        {
+          "from": "controller.out.AQ6",
+          "to": "mapping.in.Light6__on"
+        },
+        {
+          "from": "controller.out.AQ6",
+          "to": "timer.in.light6"
+        },
+        {
+          "from": "controller.out.AQ7",
+          "to": "mapping.in.Light7__on"
+        },
+        {
+          "from": "controller.out.AQ7",
+          "to": "timer.in.light7"
+        },
+        {
+          "from": "controller.out.AQ8",
+          "to": "mapping.in.Light8__on"
+        },
+        {
+          "from": "controller.out.AQ8",
+          "to": "timer.in.light8"
+        },
+        {
+          "from": "controller.out.AQ9",
+          "to": "mapping.in.Light9__on"
+        },
+        {
+          "from": "controller.out.AQ9",
+          "to": "timer.in.light9"
+        },
+        {
+          "from": "controller.out.AQ10",
+          "to": "mapping.in.Light10__on"
+        },
+        {
+          "from": "controller.out.AQ10",
+          "to": "timer.in.light10"
+        },
+        {
+          "from": "controller.out.AQ11",
+          "to": "mapping.in.Light11__on"
+        },
+        {
+          "from": "controller.out.AQ11",
+          "to": "timer.in.light11"
+        },
+        {
+          "from": "controller.out.AQ12",
+          "to": "mapping.in.Light12__on"
+        },
+        {
+          "from": "controller.out.AQ12",
+          "to": "timer.in.light12"
+        },
+        {
+          "from": "controller.out.AQ13",
+          "to": "mapping.in.Light13__on"
+        },
+        {
+          "from": "controller.out.AQ13",
+          "to": "timer.in.light13"
+        },
+        {
+          "from": "controller.out.AQ14",
+          "to": "mapping.in.Light14__on"
+        },
+        {
+          "from": "controller.out.AQ14",
+          "to": "timer.in.light14"
+        },
+        {
+          "from": "controller.out.AQ15",
+          "to": "mapping.in.Light15__on"
+        },
+        {
+          "from": "controller.out.AQ15",
+          "to": "timer.in.light15"
+        },
+        {
+          "from": "controller.out.AQ16",
+          "to": "mapping.in.Light16__on"
+        },
+        {
+          "from": "controller.out.AQ16",
+          "to": "timer.in.light16"
+        },
+        {
+          "from": "controller.out.AQ17",
+          "to": "mapping.in.Light17__on"
+        },
+        {
+          "from": "controller.out.AQ17",
+          "to": "timer.in.light17"
+        },
+        {
+          "from": "controller.out.AQ18",
+          "to": "mapping.in.Light18__on"
+        },
+        {
+          "from": "controller.out.AQ18",
+          "to": "timer.in.light18"
+        },
+        {
+          "from": "controller.out.AQ19",
+          "to": "mapping.in.Light19__on"
+        },
+        {
+          "from": "controller.out.AQ19",
+          "to": "timer.in.light19"
+        },
+        {
+          "from": "controller.out.AQ20",
+          "to": "mapping.in.Light20__on"
+        },
+        {
+          "from": "controller.out.AQ20",
+          "to": "timer.in.light20"
+        },
+        {
+          "from": "in.$mapping",
+          "to": "mapping.in.$mapping"
+        },
+        {
+          "from": "in.motion",
+          "to": "motionActivation.in.Value"
+        },
+        {
+          "from": "motionActivation.out.Value",
+          "to": "controller.in.Move"
+        }
+      ],
+      "layout": {
+        "in": {
+          "x": 0,
+          "y": 55
+        },
+        "mapping": {
+          "x": 290,
+          "y": 12
+        },
+        "controller": {
+          "x": 620,
+          "y": 0
+        },
+        "timer": {
+          "x": 930,
+          "y": 265
+        },
+        "out": {
+          "x": 980,
+          "y": 0
+        },
+        "motionActivation": {
+          "x": 280,
+          "y": 230
+        }
+      },
+      "portMinimums": {
+        "in.second": {
+          "parameter": "buttonCount",
+          "minimum": 2
+        },
+        "out.Wall__on": {
+          "parameter": "lightCount",
+          "minimum": 2
+        },
+        "in.contact3": {
+          "parameter": "buttonCount",
+          "minimum": 3
+        },
+        "in.contact4": {
+          "parameter": "buttonCount",
+          "minimum": 4
+        },
+        "in.contact5": {
+          "parameter": "buttonCount",
+          "minimum": 5
+        },
+        "in.contact6": {
+          "parameter": "buttonCount",
+          "minimum": 6
+        },
+        "in.contact7": {
+          "parameter": "buttonCount",
+          "minimum": 7
+        },
+        "in.contact8": {
+          "parameter": "buttonCount",
+          "minimum": 8
+        },
+        "out.Light3__on": {
+          "parameter": "lightCount",
+          "minimum": 3
+        },
+        "out.Light4__on": {
+          "parameter": "lightCount",
+          "minimum": 4
+        },
+        "out.Light5__on": {
+          "parameter": "lightCount",
+          "minimum": 5
+        },
+        "out.Light6__on": {
+          "parameter": "lightCount",
+          "minimum": 6
+        },
+        "out.Light7__on": {
+          "parameter": "lightCount",
+          "minimum": 7
+        },
+        "out.Light8__on": {
+          "parameter": "lightCount",
+          "minimum": 8
+        },
+        "out.Light9__on": {
+          "parameter": "lightCount",
+          "minimum": 9
+        },
+        "out.Light10__on": {
+          "parameter": "lightCount",
+          "minimum": 10
+        },
+        "out.Light11__on": {
+          "parameter": "lightCount",
+          "minimum": 11
+        },
+        "out.Light12__on": {
+          "parameter": "lightCount",
+          "minimum": 12
+        },
+        "out.Light13__on": {
+          "parameter": "lightCount",
+          "minimum": 13
+        },
+        "out.Light14__on": {
+          "parameter": "lightCount",
+          "minimum": 14
+        },
+        "out.Light15__on": {
+          "parameter": "lightCount",
+          "minimum": 15
+        },
+        "out.Light16__on": {
+          "parameter": "lightCount",
+          "minimum": 16
+        },
+        "out.Light17__on": {
+          "parameter": "lightCount",
+          "minimum": 17
+        },
+        "out.Light18__on": {
+          "parameter": "lightCount",
+          "minimum": 18
+        },
+        "out.Light19__on": {
+          "parameter": "lightCount",
+          "minimum": 19
+        },
+        "out.Light20__on": {
+          "parameter": "lightCount",
+          "minimum": 20
+        }
+      },
+      "portTooltips": {
+        "in.Button": "Contacts 1 and 2 control native inputs I1 and I2.",
+        "in.brightness": "Brightness from the outdoor light sensor.",
+        "in.motion": "Motion or presence signal. Turn on with motion activates the configured native motion mood. The inactivity timeout can also use this signal.",
+        "out.Light1": "Lighting circuit 1 · AQ1",
+        "out.Light2": "Lighting circuit 2 · AQ2",
+        "in.Button2": "Contacts 3 and 4 control native inputs I3 and I4.",
+        "in.Button3": "Contacts 5 and 6 control native inputs I5 and I6.",
+        "in.Button4": "Contacts 7 and 8 control native inputs I7 and I8.",
+        "out.Light3": "Lighting circuit 3 · AQ3",
+        "out.Light4": "Lighting circuit 4 · AQ4",
+        "out.Light5": "Lighting circuit 5 · AQ5",
+        "out.Light6": "Lighting circuit 6 · AQ6",
+        "out.Light7": "Lighting circuit 7 · AQ7",
+        "out.Light8": "Lighting circuit 8 · AQ8",
+        "out.Light9": "Lighting circuit 9 · AQ9",
+        "out.Light10": "Lighting circuit 10 · AQ10",
+        "out.Light11": "Lighting circuit 11 · AQ11",
+        "out.Light12": "Lighting circuit 12 · AQ12",
+        "out.Light13": "Lighting circuit 13 · AQ13",
+        "out.Light14": "Lighting circuit 14 · AQ14",
+        "out.Light15": "Lighting circuit 15 · AQ15",
+        "out.Light16": "Lighting circuit 16 · AQ16",
+        "out.Light17": "Lighting circuit 17 · AQ17",
+        "out.Light18": "Lighting circuit 18 · AQ18",
+        "out.Light19": "Lighting circuit 19 · AQ19",
+        "out.Light20": "Lighting circuit 20 · AQ20"
+      },
+      "mappingInput": {
+        "name": "Lighting mapping",
+        "type": "Lighting"
+      }
+    },
+    "Light Timeout": {
+      "category": "Lighting",
+      "inputs": {
+        "main": "Boolean",
+        "wall": "Boolean",
+        "motion": "Boolean",
+        "light3": "Boolean",
+        "light4": "Boolean",
+        "light5": "Boolean",
+        "light6": "Boolean",
+        "light7": "Boolean",
+        "light8": "Boolean",
+        "light9": "Boolean",
+        "light10": "Boolean",
+        "light11": "Boolean",
+        "light12": "Boolean",
+        "light13": "Boolean",
+        "light14": "Boolean",
+        "light15": "Boolean",
+        "light16": "Boolean",
+        "light17": "Boolean",
+        "light18": "Boolean",
+        "light19": "Boolean",
+        "light20": "Boolean"
+      },
+      "outputs": {
+        "reset": "Boolean"
+      },
+      "parameters": {
+        "delay": {
+          "type": "Duration",
+          "default": 1800
+        },
+        "useMotion": {
+          "type": "Boolean",
+          "default": false
+        },
+        "lightCount": {
+          "type": "Number",
+          "default": 2,
+          "caption": "Lighting circuits",
+          "help": "Number of lighting circuits to monitor.",
+          "options": {
+            "1": "1",
+            "2": "2",
+            "3": "3",
+            "4": "4",
+            "5": "5",
+            "6": "6",
+            "7": "7",
+            "8": "8",
+            "9": "9",
+            "10": "10",
+            "11": "11",
+            "12": "12",
+            "13": "13",
+            "14": "14",
+            "15": "15",
+            "16": "16",
+            "17": "17",
+            "18": "18",
+            "19": "19",
+            "20": "20"
+          }
+        }
+      },
+      "nodes": {
+        "active": {
+          "native": "AnyTrue",
+          "label": "Any of lights 1–2 on",
+          "args": {
+            "Capacity": 20,
+            "Count": "$lightCount"
+          }
+        },
+        "absence": {
+          "native": "Not",
+          "label": "No motion"
+        },
+        "idle": {
+          "native": "And",
+          "label": "Light on and no motion"
+        },
+        "select": {
+          "native": "IfElse",
+          "label": "Use motion sensor",
+          "args": {
+            "Condition": "$useMotion"
+          }
+        },
+        "cancel": {
+          "native": "Not",
+          "label": "All off or motion detected"
+        },
+        "timer": {
+          "native": "OnPulseDelay",
+          "label": "Turn off",
+          "args": {
+            "Delay": "$delay",
+            "Time": 0.1
+          }
+        }
+      },
+      "wires": [
+        {
+          "from": "in.motion",
+          "to": "absence.in.I"
+        },
+        {
+          "from": "active.out.Q",
+          "to": "idle.in.I1"
+        },
+        {
+          "from": "absence.out.Q",
+          "to": "idle.in.I2"
+        },
+        {
+          "from": "idle.out.Q",
+          "to": "select.in.Then"
+        },
+        {
+          "from": "active.out.Q",
+          "to": "select.in.Else"
+        },
+        {
+          "from": "select.out.Value",
+          "to": "timer.in.InputTrigger[0]"
+        },
+        {
+          "from": "select.out.Value",
+          "to": "cancel.in.I"
+        },
+        {
+          "from": "cancel.out.Q",
+          "to": "timer.in.Reset"
+        },
+        {
+          "from": "timer.out.Q",
+          "to": "out.reset"
+        },
+        {
+          "from": "in.main",
+          "to": "active.in.Values[0]"
+        },
+        {
+          "from": "in.wall",
+          "to": "active.in.Values[1]"
+        },
+        {
+          "from": "in.light3",
+          "to": "active.in.Values[2]"
+        },
+        {
+          "from": "in.light4",
+          "to": "active.in.Values[3]"
+        },
+        {
+          "from": "in.light5",
+          "to": "active.in.Values[4]"
+        },
+        {
+          "from": "in.light6",
+          "to": "active.in.Values[5]"
+        },
+        {
+          "from": "in.light7",
+          "to": "active.in.Values[6]"
+        },
+        {
+          "from": "in.light8",
+          "to": "active.in.Values[7]"
+        },
+        {
+          "from": "in.light9",
+          "to": "active.in.Values[8]"
+        },
+        {
+          "from": "in.light10",
+          "to": "active.in.Values[9]"
+        },
+        {
+          "from": "in.light11",
+          "to": "active.in.Values[10]"
+        },
+        {
+          "from": "in.light12",
+          "to": "active.in.Values[11]"
+        },
+        {
+          "from": "in.light13",
+          "to": "active.in.Values[12]"
+        },
+        {
+          "from": "in.light14",
+          "to": "active.in.Values[13]"
+        },
+        {
+          "from": "in.light15",
+          "to": "active.in.Values[14]"
+        },
+        {
+          "from": "in.light16",
+          "to": "active.in.Values[15]"
+        },
+        {
+          "from": "in.light17",
+          "to": "active.in.Values[16]"
+        },
+        {
+          "from": "in.light18",
+          "to": "active.in.Values[17]"
+        },
+        {
+          "from": "in.light19",
+          "to": "active.in.Values[18]"
+        },
+        {
+          "from": "in.light20",
+          "to": "active.in.Values[19]"
+        }
+      ],
+      "layout": {
+        "in": {
+          "x": 0,
+          "y": 0
+        },
+        "active": {
+          "x": 300,
+          "y": 0
+        },
+        "absence": {
+          "x": 300,
+          "y": 240
+        },
+        "idle": {
+          "x": 600,
+          "y": 150
+        },
+        "select": {
+          "x": 860,
+          "y": 0
+        },
+        "cancel": {
+          "x": 1160,
+          "y": 210
+        },
+        "timer": {
+          "x": 1460,
+          "y": 0
+        },
+        "out": {
+          "x": 1740,
+          "y": 0
+        }
+      }
+    }
+  },
+  "instances": []
+}

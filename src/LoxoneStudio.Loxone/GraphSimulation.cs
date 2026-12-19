@@ -32,6 +32,8 @@ public sealed class GraphSimulation
             var graph = Pages[i];
             foreach (var (key, type) in program.Functions[graph.Instance.Function].Inputs)
                 inputs.Add((i, "root.in." + key), new(i, "root.in." + key, type));
+            foreach (var (key, binding) in graph.PublishedInputs)
+                inputs.TryAdd((i, "root.in." + key), new(i, "root.in." + key, binding.Type, true));
             foreach (var wire in graph.Wires)
                 drivers.Add((i, wire.To), graph.External.TryGetValue(wire.From, out var source)
                     ? (ids[source.Writer], source.Path + ".out." + source.Pin) : (i, wire.From));
@@ -43,7 +45,8 @@ public sealed class GraphSimulation
                     foreach (var pin in Primitive.Get(node.NativeType).Block.Outputs)
                     {
                         string path = node.Path + ".out." + pin.Name;
-                        inputs.Add((i, path), new(i, path, ((Scalar)pin.Type).Kind, true));
+                        var kind = node.DigitalTimer && pin.Name == "AQ" ? SignalKind.Boolean : ((Scalar)pin.Type).Kind;
+                        inputs.Add((i, path), new(i, path, kind, true));
                     }
                 }
                 else blocks.Add((i, node, new()));
@@ -165,9 +168,10 @@ public sealed class GraphSimulation
                                 break;
                             case "AnalogThresholdTrigger":
                                 var previous = m.Value;
-                                bool ascending = Setting("On") >= Setting("Off");
-                                if (ascending ? In("Input") >= Setting("On") : In("Input") <= Setting("On")) m.Value = 1;
-                                else if (ascending ? In("Input") <= Setting("Off") : In("Input") >= Setting("Off")) m.Value = 0;
+                                decimal turnOn = In("On"), turnOff = In("Off");
+                                bool ascending = turnOn >= turnOff;
+                                if (ascending ? In("Input") >= turnOn : In("Input") <= turnOn) m.Value = 1;
+                                else if (ascending ? In("Input") <= turnOff : In("Input") >= turnOff) m.Value = 0;
                                 if (previous != m.Value) m.End = Time + Setting("PulseTime");
                                 Out("Q", m.Value);
                                 Bit("RisingEdge", m.Value == 1 && Time < m.End);
@@ -197,7 +201,7 @@ public sealed class GraphSimulation
                                     On("InputTrigger[0]") || On("InputTrigger[1]")))
                                 {
                                     m.Start = Time + Setting("Delay");
-                                    m.End = m.Start + Setting("Time");
+                                    m.End = m.Start + In("Time");
                                 }
                                 if (On("Reset")) m.Start = m.End = null;
                                 Bit("Q", Time >= m.Start && Time < m.End);
