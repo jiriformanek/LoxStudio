@@ -58,10 +58,14 @@ public sealed record StudioPage(string Id, string Name, Dictionary<string, strin
 
 public sealed record SubgraphProgram(Dictionary<string, Subgraph> Functions, IReadOnlyList<PageCall> Instances)
 {
+    public SecurityPlan? Security { get; init; }
     public Dictionary<string, Dictionary<string, string>>? Types { get; init; }
     public Dictionary<string, MappingType>? MappingTypes { get; init; }
     public Dictionary<string, TestScenario>? Scenarios { get; init; }
     public StudioPage[]? StudioPages { get; init; }
+    // Stable room section IDs keep assignments intact when their labels change.
+    public Dictionary<string, string>? RoomCategories { get; init; }
+    public string[]? FunctionCategories { get; init; }
     // Keyed by hardware or memory ID, shared across all local reference symbols.
     public Dictionary<string, string>? HouseIo { get; init; }
     // Stable publication IDs, independent of display names and source changes.

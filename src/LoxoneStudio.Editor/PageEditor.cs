@@ -144,10 +144,11 @@ public partial class MainWindow
         {
             Heading(Inspector, "Move to section");
             var choices = new WrapPanel();
-            foreach (var section in RoomSections.Names)
+            foreach (var section in RoomSections.Categories(doc.Program).Keys)
             {
-                var button = Btn(choices, section, () => SetBlockSections(ids, section), SectionIcons.Color(section), "212A36");
-                SectionIcons.Decorate(button, section);
+                var label = RoomSections.Label(doc.Program, section);
+                var button = Btn(choices, label, () => SetBlockSections(ids, section), SectionIcons.Color(label), "212A36");
+                SectionIcons.Decorate(button, label);
                 button.Margin = new(0, 3, 4, 0);
             }
             Btn(choices, "Auto", () => SetBlockSections(ids, null), Mint);
@@ -383,11 +384,12 @@ public partial class MainWindow
         {
             Explain("Section  ·  " + SectionId + "     /     Config " + nativePage!.Title);
             var choices = new WrapPanel();
-            foreach (var name in RoomSections.Names)
+            foreach (var name in RoomSections.Categories(doc.Program).Keys)
             {
-                var choice = Btn(choices, name, () => SetBlockSection(id, name),
-                    name == SectionId ? SectionIcons.Color(name) : "B8C8E5", name == SectionId ? "2E3A49" : "212A36");
-                SectionIcons.Decorate(choice, name);
+                var label = RoomSections.Label(doc.Program, name);
+                var choice = Btn(choices, label, () => SetBlockSection(id, name),
+                    name == SectionId ? SectionIcons.Color(label) : "B8C8E5", name == SectionId ? "2E3A49" : "212A36");
+                SectionIcons.Decorate(choice, label);
                 choice.Margin = new(0, 3, 4, 0);
             }
             if (CurrentRoom?.BlockSections?.ContainsKey(id) == true)
@@ -472,7 +474,15 @@ public partial class MainWindow
             if (HouseReference.Supported(obj)) DeviceAppLink(id, id);
             NativeSettingsLinks(id, [id]);
             if (obj.ReferenceId is string device && index.Objects.TryGetValue(device, out var hardware))
+            {
                 Explain($"Device   ·   {hardware.Type}\n{hardware.Title}");
+                if (hardware.Type == "Constant" && scene.Project.AnalogConstantValue(device) is { } value)
+                {
+                    Heading(Inspector, "Source constant");
+                    Explain(value + "  ·  Config Constants folder");
+                    Explain("This reference uses the original project's constant. Edit the source in Loxone Config and reload the project to update all references.");
+                }
+            }
             var title = Field("Block title", obj.Title);
             var fields = new List<Action<PageDesign>>();
             if (obj.Type == "CentralShade") fields.Add(ShadeGroup(id));

@@ -17,6 +17,7 @@ LoxoneStudio is a Windows editor for creating, organizing and reusing home autom
 | Hardware bindings | Physical and virtual inputs and outputs, room assets, global I/O, published signals and direct access to native ports. |
 | Reusable logic | Function calls, nested configuration exposure, compile-time conditions, typed bundles, mapping assets and array reductions. |
 | Native configuration | Native block properties, port tooltips, weekly schedules, app presentation and visibility settings. |
+| Users and permissions | Manage group membership and room/category access, inspect inherited permissions, and optionally fine-tune individual controls in App Preview. |
 | Compiler | Native block generation, function expansion, optional branch elimination, connection validation, optimization and export review. |
 | Live tools | Miniserver connection profiles, live monitoring of graph pins and supported room assets, function instance selection, program read, comparison and reviewed upload. |
 | Offline tools | Function simulation, repeated-pattern discovery, extraction, hardware synchronization and app preview. |
@@ -53,6 +54,14 @@ Published signals provide a named interface for sharing Boolean and numeric stat
 Inspect supported native controller parameters, weekly schedules and visibility. Set presentation names, rooms, categories and other supported app properties without leaving the Studio workspace. The offline preview displays the resulting app controls using illustrative states.
 
 ![Offline app preview for the demo project](docs/app-preview.png)
+
+### Manage access
+
+Open **Users & groups** from the main toolbar to edit memberships and permissions. Start with **Rooms** and **Categories** to apply access across controls. The permission hierarchy shows the selected user's group paths and the estimated internal and external results.
+
+In **App Preview**, select a user or group to see their controls. Enable **Show all controls** to inspect hidden controls, and **Edit block overrides** to adjust an individual control. Open its details to choose inherited, internal, external, both or restricted access. **Reset function overrides** in the permission hierarchy clears editable direct assignments across users and groups while preserving scope settings.
+
+Permission results are Studio estimates. Room and category restrictions take precedence in the preview, and full-access groups are protected. Save the workspace and review the compiled changes in Config to verify native permission behavior before deployment. User credentials remain managed in Config.
 
 ## Compile and deploy
 

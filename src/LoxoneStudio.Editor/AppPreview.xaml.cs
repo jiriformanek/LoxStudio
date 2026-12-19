@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using LoxoneStudio.Loxone;
@@ -15,6 +16,7 @@ public partial class MainWindow
         if (original == null && !LoadProject()) return;
         var view = new AppPreview(BuildProject().Project) { Owner = this };
         view.ShowDialog();
+        if (view.SecurityChanged) SaveSecurity(view.Directory);
         if (view.Selected is not { Object.PageId: string page } tile) return;
         var room = Rooms.FirstOrDefault(r => r.Sections.ContainsKey(page));
         if (room != null) OpenRoom(room, page);
@@ -33,6 +35,10 @@ internal partial class AppPreview : Window
     private const string Green = "92FF70";
     private readonly NativeProject project;
     private readonly AppTile[] items;
+    internal SecurityPrincipal[] Directory { get; private set; }
+    internal bool SecurityChanged { get; private set; }
+    private readonly SecurityTarget[] accessTargets;
+    private SecurityPrincipal? Principal => PreviewPrincipal.SelectedItem as SecurityPrincipal;
     private string tab = "Favourites";
     private string? group;
     private AppTile? detail;
@@ -44,6 +50,16 @@ internal partial class AppPreview : Window
         InitializeComponent();
         project = file;
         items = file.VisibleTiles();
+        Directory = file.ReadSecurity();
+        accessTargets = file.SecurityTargets();
+        BindPrincipals();
+        PreviewPrincipal.SelectedIndex = Directory.Length == 0 ? -1 : 0;
+        PreviewPrincipal.SelectionChanged += (_, _) => { detail = null; Refresh(); };
+        ShowAll.Checked += (_, _) => { detail = null; Refresh(); };
+        ShowAll.Unchecked += (_, _) => { detail = null; Refresh(); };
+        EditBlocks.Checked += (_, _) => { ShowAll.IsChecked = true; Refresh(); };
+        EditBlocks.Unchecked += (_, _) => Refresh();
+        InspectPermissions.Click += (_, _) => InspectAccess();
         HomeName.Text = string.IsNullOrWhiteSpace(file.AppTitle) ? "My home" : file.AppTitle;
         if (!items.Any(t => t.Favourite)) tab = "Rooms";
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
@@ -57,6 +73,26 @@ internal partial class AppPreview : Window
         };
         Tiles.SizeChanged += (_, e) => { if (e.WidthChanged) FitTiles(); };
         Refresh();
+    }
+
+    private void InspectAccess(string? target = null)
+    {
+            var result = PermissionInspector.Show(this, accessTargets, Directory, Principal?.Id, selectedTarget: target);
+            if (result.Draft == null) return;
+            string? id = Principal?.Id;
+            Directory = result.Draft;
+            SecurityChanged = true;
+            BindPrincipals();
+            PreviewPrincipal.SelectedItem = Directory.FirstOrDefault(p => p.Id == id);
+            detail = null;
+            Refresh();
+    }
+
+    private void BindPrincipals()
+    {
+        var view = CollectionViewSource.GetDefaultView(Directory.OrderBy(p => p.Group).ThenBy(p => p.Name).ToArray());
+        view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(SecurityPrincipal.Kind)));
+        PreviewPrincipal.ItemsSource = view;
     }
 
     private void Up()
@@ -90,6 +126,7 @@ internal partial class AppPreview : Window
     private void Refresh()
     {
         var query = Filter.Text.Trim();
+        var available = ShowAll.IsChecked == true || Principal == null ? items : items.Where(Visible).ToArray();
         MenuBar.Children.Clear();
         foreach (var (name, icon) in new[] { ("Favourites", "\uE735"), ("Central", "\uE80F"), ("Rooms", "\uE8A9"),
             ("Categories", "\uECA5"), ("All", "\uE71D") })
@@ -129,7 +166,7 @@ internal partial class AppPreview : Window
         string Name(AppTile t) => tab == "Rooms" ? t.Room : t.Category;
         if (query == "" && tab is "Rooms" or "Categories" && group == null)
         {
-            var groups = items.GroupBy(Key).OrderBy(g => Name(g.First())).ToArray();
+            var groups = available.GroupBy(Key).OrderBy(g => Name(g.First())).ToArray();
             foreach (var g in groups)
             {
                 var body = new StackPanel();
@@ -141,14 +178,14 @@ internal partial class AppPreview : Window
                 var link = Button(Tiles, body, () => { group = g.Key; Refresh(); });
                 link.ToolTip = Name(g.First());
             }
-            Count.Text = $"{groups.Length}   ·   {Quantity(items.Length)}";
+            Count.Text = $"{groups.Length}   ·   {Quantity(available.Length)}";
         }
         else
         {
-            var visible = query != "" ? items.Where(t =>
+            var visible = query != "" ? available.Where(t =>
                 $"{t.Name} {t.Object.Title} {BlockNames.Display(t.Object.Type)} {t.Room} {t.Category}"
                     .Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToArray()
-                : items.Where(t => tab switch
+                : available.Where(t => tab switch
                 {
                     "Favourites" => t.Favourite,
                     "Central" => t.Central,
@@ -165,6 +202,125 @@ internal partial class AppPreview : Window
                 "No controls here yet. Check Show in app and the room or favourite settings in Details.", 14, "B6BCB8"));
         FitTiles();
     }
+
+    private bool HasWebAccess(SecurityPrincipal p)
+    {
+        var web = accessTargets.FirstOrDefault(t => t.PermissionType == 3);
+        return web == null || NativeProject.CanSee(web.Id, p, Directory);
+    }
+
+    private IEnumerable<SecurityTarget> TileTargets(AppTile tile)
+    {
+        var control = accessTargets.FirstOrDefault(t => t.Id == tile.Object.Id);
+        if (control == null) yield break;
+        yield return control;
+        foreach (string? id in new[] { control.RoomTarget, control.CategoryTarget })
+            if (id != null && accessTargets.FirstOrDefault(t => t.Id == id) is { } target) yield return target;
+    }
+
+    private bool Visible(AppTile tile)
+    {
+        if (Principal is not { } p) return true;
+        if (!HasWebAccess(p)) return false;
+        var target = accessTargets.FirstOrDefault(t => t.Id == tile.Object.Id);
+        return target != null && NativeProject.ControlAccess(target, p, Directory) > 0;
+    }
+
+    private string AccessExplanation(AppTile tile, SecurityPrincipal principal)
+    {
+        var seen = new HashSet<string>();
+        var pending = new Stack<SecurityPrincipal>();
+        pending.Push(principal);
+        var sources = new List<string>();
+        var targets = TileTargets(tile).ToArray();
+        while (pending.TryPop(out var p))
+        {
+            if (!seen.Add(p.Id)) continue;
+            if (p.FullAccess) sources.Add(p.Name + " · full access");
+            foreach (var target in targets)
+            {
+                int value = p.Permissions.GetValueOrDefault(target.Id);
+                if (value is 1 or 2 or 3 && (value & 1) != 0)
+                    sources.Add(p.Name + " · " + target.Kind);
+                else if (value == 16)
+                    sources.Add(p.Name + " · " + target.Kind + " restricted");
+            }
+            foreach (var group in Directory.Where(g => g.Group && g.Members.Contains(p.Id))) pending.Push(group);
+        }
+        return "Effective access for " + principal.Name + "\n" +
+            (sources.Count == 0 ? "No internal access grant." : string.Join("\n", sources.Distinct())) +
+            (targets.FirstOrDefault(t => t.Kind == "Rooms") is { } room &&
+             NativeProject.Access(room.Id, principal, Directory) < 0 ? "\nRoom restriction blocks this control." :
+             targets.FirstOrDefault(t => t.Kind == "Categories") is { } category &&
+             NativeProject.Access(category.Id, principal, Directory) < 0 ? "\nCategory restriction blocks this control." :
+             "\nUncheck to restrict this control. Check to grant direct access.");
+    }
+
+    private void SetBlockOverride(AppTile tile, SecurityPrincipal principal, int value)
+    {
+        var current = Directory.First(p => p.Id == principal.Id);
+        var permissions = new Dictionary<string, int>(current.Permissions);
+        if (value == 0) permissions.Remove(tile.Object.Id);
+        else permissions[tile.Object.Id] = value;
+        Directory = Directory.Select(p => p.Id == current.Id ? p with { Permissions = permissions } : p).ToArray();
+        SecurityChanged = true;
+        var previousDetail = detail;
+        BindPrincipals();
+        PreviewPrincipal.SelectedItem = Directory.First(p => p.Id == current.Id);
+        detail = previousDetail;
+        Refresh();
+    }
+
+    private FrameworkElement? AccessCheck(AppTile tile, bool withLabel)
+    {
+        if (Principal is not { } p) return null;
+        var room = TileTargets(tile).FirstOrDefault(t => t.Kind == "Rooms");
+        var scopedCategory = TileTargets(tile).FirstOrDefault(t => t.Kind == "Categories");
+        if (EditBlocks.IsChecked == true)
+        {
+            int raw = p.Permissions.GetValueOrDefault(tile.Object.Id);
+            if (withLabel)
+            {
+                var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 8, 0, 8) };
+                panel.Children.Add(Label("Block permission  ", 14, "B6BCB8"));
+                BlockPermission[] options = [new("Inherit / unset", 0), new("Internal", 1), new("External", 2),
+                    new("Both", 3), new("Restricted", 16)];
+                var choice = new ComboBox { ItemsSource = options, DisplayMemberPath = "Label", MinWidth = 150,
+                    IsEnabled = !p.FullAccess, ToolTip = "Direct block permission. Room and category restrictions still apply." };
+                choice.SelectedItem = options.FirstOrDefault(v => v.Value == raw);
+                choice.SelectionChanged += (_, _) =>
+                {
+                    if (choice.SelectedItem is BlockPermission option && option.Value != raw)
+                        SetBlockOverride(tile, p, option.Value);
+                };
+                panel.Children.Add(choice);
+                return panel;
+            }
+            var check = new CheckBox { IsThreeState = true, IsChecked = raw == 3 ? true : raw == 16 ? false : null,
+                IsEnabled = !p.FullAccess, Margin = new(4), VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "Direct block permission: checked = both, unchecked = restricted, dash = inherited or internal/external only. Open details for all options." };
+            ToolTipService.SetShowOnDisabled(check, true);
+            check.Click += (_, e) =>
+            {
+                e.Handled = true;
+                SetBlockOverride(tile, p, check.IsChecked == true ? 3 : check.IsChecked == false ? 16 : 0);
+            };
+            return check;
+        }
+        if (!withLabel) return null;
+        var scopes = new StackPanel { Orientation = Orientation.Horizontal };
+        scopes.Children.Add(Label("Access · " + (Visible(tile) ? "Allowed" : "Restricted / unavailable"), 13, "B6BCB8"));
+        foreach (var target in new[] { room, scopedCategory }.OfType<SecurityTarget>())
+        {
+            var button = new Button { Content = target.Kind == "Rooms" ? "Room" : "Category", Margin = new(3),
+                ToolTip = "Edit " + target.Name + " permission for this user or group" };
+            button.Click += (_, e) => { e.Handled = true; InspectAccess(target.Id); };
+            scopes.Children.Add(button);
+        }
+        return scopes;
+    }
+
+    private sealed record BlockPermission(string Label, int Value);
 
     private static string Quantity(int count) => count + (count == 1 ? " control" : " controls");
 
@@ -218,6 +374,11 @@ internal partial class AppPreview : Window
         var top = new DockPanel { Height = 33 };
         DockPanel.SetDock(top, Dock.Top);
         body.Children.Add(top);
+        if (AccessCheck(t, false) is { } access)
+        {
+            DockPanel.SetDock(access, Dock.Right);
+            top.Children.Add(access);
+        }
         top.Children.Add(TileIcon(t.Object.Type, icon));
         var room = Label(t.Room, 13, "CDD0CD", true);
         room.TextAlignment = TextAlignment.Right;
@@ -274,6 +435,7 @@ internal partial class AppPreview : Window
         Row("Category", tile.Category);
         Row("Favourite", tile.Favourite ? "Yes" : "No");
         Row("Rating", tile.Rating.ToString());
+        if (AccessCheck(tile, true) is { } access) panel.Children.Add(access);
         if (tile.Icon != null) Row("Project icon", project.AppIcons.GetValueOrDefault(tile.Icon) ?? tile.Icon);
         if (tile.Unit != null) Row("Value format", tile.Unit);
         if (tile.StatusOnly) Row("Display", "Status only");

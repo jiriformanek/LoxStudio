@@ -53,6 +53,8 @@ public partial class MainWindow
                 SectionIcons.Decorate(button, label);
                 button.Margin = new(6, 0, 0, 0);
             }
+            if (Scene.Room != null)
+                Btn(Sections, "Manage sections…", () => CategoryDialog(false), "B8C8E5", "212A36");
         }
         BackToBP.ToolTip = "Original Config wiring  ·  " + nativePage!.Title;
         AddPageBlock.ToolTip = framed ? $"Add to {Scene.Captions[SectionId]}  ·  Config {nativePage.Title}" : "Add a block or function call";

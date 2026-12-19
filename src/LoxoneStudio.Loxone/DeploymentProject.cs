@@ -62,7 +62,7 @@ public sealed partial class NativeProject
             });
         }
 
-        var merged = RewritePages(edits, connectors);
+        var merged = RewritePages(edits, connectors).ApplySecurity(program.Security);
         if (program.DevicePresentation is not { Count: > 0 } presentation) return merged;
         var devices = new Dictionary<string, Action<XElement>>();
         foreach (var (id, properties) in presentation)

@@ -93,6 +93,11 @@ public sealed partial class NativeProject
         Index.Objects[output.ObjectId].Type == "Constant" &&
         root.Descendants("C").Any(c => (string?)c.Attribute("U") == output.ObjectId && (string?)c.Attribute("Analog") == "true");
 
+    internal string? AnalogConstantValue(string id) =>
+        root.Descendants("C").FirstOrDefault(c => (string?)c.Attribute("U") == id &&
+            (string?)c.Attribute("Type") == "Constant" && (string?)c.Attribute("Analog") == "true")
+            ?.Attribute("AnalogConstant")?.Value;
+
     // House constants live in a Constants caption outside the Config pages.
     // Their location remains identifiable without an artificial room-local source.
     internal string? PublishedContext(string pin)

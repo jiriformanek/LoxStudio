@@ -26,6 +26,7 @@ internal sealed record PageBlock(string Id, string Title, string Type, PageFunct
 
 internal sealed partial class PageScene
 {
+    internal SubgraphProgram? Program { get; }
     internal Dictionary<string, PageBlock> Blocks { get; } = [];
     internal Dictionary<string, PagePort> Ports { get; } = [];
     internal List<Wire> Wires { get; } = [];
@@ -78,6 +79,7 @@ internal sealed partial class PageScene
         string? caption = null, PageDesign? design = null, SubgraphProgram? program = null)
     {
         Project = project;
+        Program = program;
         if (caption != null) Captions[pageId] = caption;
         var index = project.Index;
         var xml = project.CopyPage(pageId);
@@ -433,6 +435,7 @@ internal sealed partial class BlueprintCanvas
         PageWire = null;
         Selected = SelectedTarget = hover = null;
         var compact = design == null ? [] : Compact(scene);
+        var appVisible = scene.Project.AppVisibleIds;
         foreach (var block in scene.Blocks.Values.OrderByDescending(b => design?.Layout.ContainsKey(b.Id) == true)
                      .ThenBy(b => b.At.Y).ThenBy(b => b.At.X))
         {
@@ -472,7 +475,18 @@ internal sealed partial class BlueprintCanvas
             string subtitle = block.IsGlobal ? "House  ·  " + block.Type : block.Type;
             if (block.Ports.Any(p => p.Publication?.AvailableInBlueprint == true)) subtitle += "  ·  Published";
             else if (block.Ports.Any(p => p.Publication != null)) subtitle += "  ·  Disabled publication";
-            cards.Add(new(block.Id, area, block.Title, subtitle, color, ports.ToArray(), []));
+            bool AssetVisible()
+            {
+                if (block.Asset == null || scene.Program == null || block.Asset.FindItem(scene.Program) is not { } item)
+                    return false;
+                return new[] { item.Reference, item.DownReference, item.OpenReference, item.AppStatusReference }
+                    .OfType<string>().Any(id => appVisible.Contains(id) ||
+                        scene.Project.Index.Objects.GetValueOrDefault(id)?.ReferenceId is string deviceId && appVisible.Contains(deviceId));
+            }
+            bool shown = AssetVisible() || appVisible.Contains(block.Id) ||
+                scene.Project.Index.Objects.GetValueOrDefault(block.Id)?.ReferenceId is string device && appVisible.Contains(device) ||
+                block.Call?.Blocks.Values.Any(appVisible.Contains) == true;
+            cards.Add(new(block.Id, area, block.Title, subtitle, color, ports.ToArray(), []) { AppVisible = shown });
         }
         PackSections(scene, designs);
         if (PageEditable) OrderInputs(scene);

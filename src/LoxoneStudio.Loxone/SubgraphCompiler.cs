@@ -6,10 +6,13 @@ namespace LoxoneStudio.Loxone;
 
 public static class SubgraphCompiler
 {
-    public static NativeBuild Compile(NativeProject source, SubgraphProgram program) =>
-        program.Pages is { Count: > 0 } || program.PublishedSignals?.Count > 0 || program.DevicePresentation?.Count > 0 || program.StudioPages?.Any(r => r.Items?.Any(w =>
+    public static NativeBuild Compile(NativeProject source, SubgraphProgram program)
+    {
+        var build = program.Pages is { Count: > 0 } || program.PublishedSignals?.Count > 0 || program.DevicePresentation?.Count > 0 || program.StudioPages?.Any(r => r.Items?.Any(w =>
             w.FollowWall == true || w.ShadeSettings?.Count > 0) == true) == true
             ? PageCompiler.Build(source, program, false).Build : CompileCalls(source, program);
+        return build with { Project = build.Project.ApplySecurity(program.Security) };
+    }
 
     internal static NativeBuild CompileCalls(NativeProject source, SubgraphProgram program,
         Dictionary<PageCall, Dictionary<string, string>>? trace = null, bool draft = false)

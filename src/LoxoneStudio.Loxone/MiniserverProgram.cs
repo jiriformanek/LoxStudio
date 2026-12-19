@@ -74,6 +74,8 @@ internal sealed class MiniserverProgram
 
     internal Upload Prepare(NativeProject source, SubgraphProgram program)
     {
+        if (program.Security != null)
+            throw new InvalidDataException("Export the project and compile it in Loxone Config to regenerate the Miniserver permission files before uploading.");
         if (!HasArchive)
             throw new InvalidDataException("Upload requires a current ZIP containing the program and its companion files.");
         if (!CanUploadFrom(source))

@@ -85,6 +85,7 @@ public partial class MainWindow
     {
         Browser.Children.Clear();
         FunctionLibrary.Children.Clear();
+        Btn(FunctionLibrary, "Manage categories…", () => CategoryDialog(true), "B8C8E5");
         FunctionProperties.Content = Label(doc.Active + "   ·   Properties", Mint, 14);
         foreach (var category in FunctionGroups())
         {
@@ -423,7 +424,8 @@ public partial class MainWindow
             TitleLine(doc.Active, "Function");
             var name = Field("Name", doc.Active);
             var category = Field("Category  ·  optional", doc.Graph.Category ?? "");
-            var categories = FunctionGroups().Select(g => g.Key).Where(k => k.Length > 0).ToArray();
+            var categories = FunctionGroups().Select(g => g.Key).Concat(doc.Program.FunctionCategories ?? [])
+                .Where(k => k.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (categories.Length > 0) Choices(category, categories.Append(""));
             Form(() =>
             {

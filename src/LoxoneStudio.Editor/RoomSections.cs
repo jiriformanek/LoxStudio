@@ -8,6 +8,10 @@ namespace LoxoneStudio.Editor;
 internal static class RoomSections
 {
     internal static readonly string[] Names = ["Lights", "Shades", "Heat", "Audio", "Others"];
+    internal static Dictionary<string, string> Categories(SubgraphProgram program) =>
+        program.RoomCategories ?? Names.ToDictionary(n => n, n => n == "Heat" ? "Heating" : n);
+    internal static string Label(SubgraphProgram program, string id) =>
+        Categories(program).GetValueOrDefault(id) ?? (id == "Heat" ? "Heating" : id);
 
     private static string Words(string value) => new(value.Normalize(NormalizationForm.FormD)
         .Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
@@ -87,10 +91,10 @@ internal static class RoomSections
         foreach (var id in scene.Blocks.Keys)
         {
             scene.BlockSections.TryAdd(id, "Others");
-            if (room.BlockSections?.GetValueOrDefault(id) is { } choice && Names.Contains(choice))
+            if (room.BlockSections?.GetValueOrDefault(id) is { } choice && Categories(program).ContainsKey(choice))
                 scene.BlockSections[id] = choice;
         }
-        foreach (string name in Names)
-            if (scene.BlockSections.ContainsValue(name)) scene.Captions.Add(name, name);
+        foreach (string name in Categories(program).Keys)
+            if (scene.BlockSections.ContainsValue(name)) scene.Captions.Add(name, Label(program, name));
     }
 }

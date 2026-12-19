@@ -34,6 +34,9 @@ internal sealed class BlueprintDocument
     }
 
     public static BlueprintDocument Blank() => new(new(new() { ["Function"] = Empty() }, []));
+    internal void SetSecurity(SecurityPlan? plan) => Program = Program with { Security = plan };
+    internal void SetCategories(Dictionary<string, string> rooms, string[] functions) =>
+        Program = Program with { RoomCategories = rooms, FunctionCategories = functions };
     private static Subgraph Empty() => new([], [], [], []);
     private Snapshot Capture() => new(Program.ToJson(), Active);
     private void Restore(Snapshot state)

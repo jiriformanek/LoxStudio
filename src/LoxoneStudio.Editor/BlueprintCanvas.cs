@@ -25,7 +25,10 @@ internal static class Palette
 internal sealed partial class BlueprintCanvas : FrameworkElement
 {
     private sealed record Pin(string Path, bool Source, Point At, string Label, double LabelWidth);
-    private sealed record Card(string Id, Rect Box, string Name, string Type, string Color, Pin[] Pins, string[] Args);
+    private sealed record Card(string Id, Rect Box, string Name, string Type, string Color, Pin[] Pins, string[] Args)
+    {
+        internal bool AppVisible { get; init; }
+    }
     private readonly List<Card> cards = [];
     private readonly Dictionary<string, Pin> pins = [];
     private readonly Dictionary<string, string> signalColors = [];
@@ -375,11 +378,13 @@ internal sealed partial class BlueprintCanvas : FrameworkElement
             dc.DrawRoundedRectangle(Ink("22" + card.Color), null, new Rect(x, y, w, 44), 9, 9);
             dc.DrawRoundedRectangle(null, new(Ink(selected ? "69F3CF" : "4A5363"), selected ? 2.6 : 1.2), r, 9, 9);
             dc.DrawRoundedRectangle(Ink(card.Color), null, new Rect(x + 12, y + 12, 4, 20), 2, 2);
+            double headerWidth = w - (card.AppVisible ? 62 : 35);
+            if (card.AppVisible) AppEye.Draw(dc, r.Right - 29, y + 13);
             if (card.Type is "IN" or "OUT")
-                Text(card.Name, x + 26, y + 10, card.Color, 17, bold, w - 35);
+                Text(card.Name, x + 26, y + 10, card.Color, 17, bold, headerWidth);
             else
             {
-                Text(card.Name, x + 25, y + 2, "F8FAFF", 16, bold, w - 35);
+                Text(card.Name, x + 25, y + 2, "F8FAFF", 16, bold, headerWidth);
                 if (MonitorPin != null && BlockReadings.TryGetValue(card.Id, out var summary))
                     Text(summary, x + 25, y + 22, "84F1D1", 13, bold, w - 35);
                 else Text(BlockNames.Display(card.Type), x + 25, y + 22, card.Color, 13, regular, w - 35);

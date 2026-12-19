@@ -88,7 +88,7 @@ public partial class MainWindow
         var legend = new WrapPanel { Margin = new(0, 12, 0, 0) };
         DockPanel.SetDock(legend, Dock.Bottom);
         sidebar.Children.Add(legend);
-        foreach (var section in RoomSections.Names)
+        foreach (var section in RoomSections.Categories(doc.Program).Values)
         {
             legend.Children.Add(new Image { Source = SectionIcons.Icon(section), Width = 17, Height = 17, Margin = new(6, 0, 5, 0) });
             legend.Children.Add(Text(section, Gray, 13));

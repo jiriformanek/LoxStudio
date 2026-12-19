@@ -19,10 +19,12 @@ internal static class SectionIcons
         [""] = ("A9BDDB", "M2 6 H10 L12 9 H22 V20 H2 Z")
     };
     private static readonly Dictionary<string, DrawingImage> images = [];
-    internal static string Color(string label) => shapes.GetValueOrDefault(label, shapes[""]).Color;
+    private static string Key(string label) => label == "Heating" ? "Heat" : label;
+    internal static string Color(string label) => shapes.GetValueOrDefault(Key(label), shapes[""]).Color;
 
     internal static DrawingImage Icon(string label)
     {
+        label = Key(label);
         if (!shapes.ContainsKey(label)) label = "";
         if (images.TryGetValue(label, out var image)) return image;
         var drawing = new DrawingGroup();

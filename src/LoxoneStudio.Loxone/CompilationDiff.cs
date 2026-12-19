@@ -25,7 +25,7 @@ public sealed partial class NativeProject
         foreach (var id in left.Keys.Union(right.Keys))
         {
             var obj = result.Index.Objects.GetValueOrDefault(id) ?? Index.Objects[id];
-            var page = obj.PageId == null ? "Hardware" : (result.Index.Objects.GetValueOrDefault(obj.PageId)
+            var page = obj.Type is "User" or "UserGroup" ? "Users & groups" : obj.PageId == null ? "Hardware" : (result.Index.Objects.GetValueOrDefault(obj.PageId)
                 ?? Index.Objects[obj.PageId]).Title;
             void Add(string kind, string? before, string? after)
             {
@@ -91,6 +91,29 @@ public sealed partial class NativeProject
                 foreach (var from in Drivers(old).Except(Drivers(next))) Add("Disconnect " + port, PinName(from), null);
                 foreach (var from in Drivers(next).Except(Drivers(old))) Add("Connect " + port, null, PinName(from));
             }
+        }
+        var oldSecurity = ReadSecurity().ToDictionary(p => p.Id);
+        var newSecurity = result.ReadSecurity().ToDictionary(p => p.Id);
+        string SecurityName(string id) => result.Index.Objects.GetValueOrDefault(id)?.Title ??
+            Index.Objects.GetValueOrDefault(id)?.Title ?? id;
+        foreach (var id in oldSecurity.Keys.Intersect(newSecurity.Keys))
+        {
+            var a = oldSecurity[id];
+            var b = newSecurity[id];
+            string block = (a.Group ? "Group " : "User ") + a.Name;
+            void SecurityChange(string kind, string before, string after)
+            {
+                if (before != after) changes.Add(new("Users & groups", block, kind, before, after));
+            }
+            SecurityChange("Members", string.Join(", ", a.Members.Select(SecurityName).Order()),
+                string.Join(", ", b.Members.Select(SecurityName).Order()));
+            static string Access(int value) => value switch
+            {
+                0 => "Unset", 1 => "Internal", 2 => "External", 3 => "Both", 16 => "Restricted", _ => value.ToString()
+            };
+            foreach (var target in a.Permissions.Keys.Union(b.Permissions.Keys))
+                SecurityChange("Access · " + SecurityName(target), Access(a.Permissions.GetValueOrDefault(target)),
+                    Access(b.Permissions.GetValueOrDefault(target)));
         }
         return changes.OrderBy(c => c.Page).ThenBy(c => c.Block).ToArray();
     }

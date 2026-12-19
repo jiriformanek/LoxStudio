@@ -55,6 +55,10 @@ internal sealed record AppTile(NativeObject Object, string Name, string RoomId, 
 public sealed partial class NativeProject
 {
     internal string AppTitle => (string?)root.Element("C")?.Attribute("Title") ?? "";
+    private HashSet<string>? appVisibleIds;
+    internal IReadOnlySet<string> AppVisibleIds => appVisibleIds ??= root.Descendants("C")
+        .Where(n => AppPresentation.Read(n, "Visu") == "true")
+        .Select(n => (string?)n.Attribute("U")).OfType<string>().ToHashSet();
 
     internal AppTile[] VisibleTiles()
     {

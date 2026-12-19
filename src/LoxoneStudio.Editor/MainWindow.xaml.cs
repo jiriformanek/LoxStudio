@@ -52,6 +52,8 @@ public partial class MainWindow : Window
         projectButton = Btn(Actions, "Load project", () => LoadProject(), Mint, "25333D", "\uE968",
             "Load a Loxone Config project for hardware bindings");
         projectButton.Margin = new(0, 0, 10, 0);
+        Btn(Actions, "Users & groups", ShowUsers, Mint, "25333D", "\uE716",
+            "Manage users, groups and permissions").Margin = new(0, 0, 9, 0);
         Btn(Actions, "App preview", ShowAppPreview, Mint, "25333D", "\uE8EA",
             "Preview the app from this Blueprint without connecting to a Miniserver").Margin = new(0, 0, 9, 0);
         Btn(Actions, "Compile", Compile, "112D28", Mint, "\uE768", "Export a new Loxone project");
