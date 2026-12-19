@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LoxStudio.Cli/LoxStudio.Cli.csproj" />
+    <Project Path="src/LoxStudio.Core/LoxStudio.Core.csproj" />
+    <Project Path="src/LoxStudio.Editor/LoxStudio.Editor.csproj" />
+    <Project Path="src/LoxStudio.Loxone/LoxStudio.Loxone.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/LoxStudio.Editor.Tests/LoxStudio.Editor.Tests.csproj" />
+    <Project Path="tests/LoxStudio.Tests/LoxStudio.Tests.csproj" />
+  </Folder>
+</Solution>

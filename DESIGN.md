@@ -1,4 +1,4 @@
-# LoxoneStudio design decisions
+# LoxStudio design decisions
 
 ## Ownership and migration
 

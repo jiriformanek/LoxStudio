@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationIcon>Assets/LoxStudio.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets/LoxStudio.ico" />
+    <InternalsVisibleTo Include="LoxStudio.Editor.Tests" />
+    <ProjectReference Include="../LoxStudio.Loxone/LoxStudio.Loxone.csproj" />
+    <Content Include="../../examples/floor.json" Link="floor.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../examples/comfort.json" Link="comfort.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../examples/lighting.json" Link="lighting.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../examples/shade-control.json" Link="shade-control.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../examples/shading.json" Link="shading.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../examples/stored-switch.json" Link="stored-switch.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Update="../../examples/*.json" CopyToPublishDirectory="Never" />
+    <EmbeddedResource Include="../../examples/lighting.json;../../examples/shading.json;../../examples/stored-switch.json;../../examples/shade-control.json;../../examples/room-lighting.json;../../examples/wall-heating.json" LogicalName="Templates.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

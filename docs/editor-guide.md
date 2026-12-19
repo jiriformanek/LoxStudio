@@ -1,8 +1,8 @@
-# LoxoneStudio editor guide
+# LoxStudio editor guide
 
 ## Blueprint editor
 
-On Windows x64, run `./publish.ps1` from PowerShell to produce **Build/LoxoneStudio.exe**. It uses the .NET 10 Desktop Runtime and includes the example templates. Publishing updates only the executable. If **Home.loxstudio** sits beside it, Studio opens that workspace on startup. The workspace names the Blueprint JSON, source Config file and initial page. Keep those files together. When an **Exports** folder exists beside the source, the first export dialog opens there.
+On Windows x64, run `./publish.ps1` from PowerShell to produce **Build/LoxStudio.exe**. It uses the .NET 10 Desktop Runtime and includes the example templates. Publishing updates only the executable. If **Home.loxstudio** sits beside it, Studio opens that workspace on startup. The workspace names the Blueprint JSON, source Config file and initial page. Keep those files together. When an **Exports** folder exists beside the source, the first export dialog opens there.
 
 A function can wire an input straight to an output. Studio keeps both sides of the call visible. The compiler connects the source directly to the destination in Config. If a page preview fails, open the affected function in Details, correct the wiring and retry the preview. Viewing the original Config is a separate action.
 
@@ -185,7 +185,7 @@ Open **Studio** to extract functions, find repeated native wiring, simulate logi
 On Windows with the .NET 10 SDK, run the editor from the repository root.
 
 ```powershell
-dotnet run --project ./src/LoxoneStudio.Editor
+dotnet run --project ./src/LoxStudio.Editor
 ```
 
 The editor opens an untitled copy of [RoomLight](../examples/lighting.json). Use **Save** to give your program a private JSON file. **Open** loads another program, such as [the nested call example](../examples/activity.json). **New** starts a blank program.
@@ -239,7 +239,7 @@ The tests exercise compilation with a local sample and upload to a loopback FTP 
 4. Search the sidebar by room, state or UUID. Use **+ Watch** to keep a state visible across pages. To link a signal manually, select a pin and a published state, then choose **Link pin**. **Reset link** restores automatic matching.
 5. Click a pin to inspect it or drag between pins to edit the local Blueprint. You can edit, undo, save, validate and compile with Live running. Displayed values follow local wiring, so they can differ from the deployed logic. **Esc** cancels an edit or closes the menu. Choose **STOP** before downloading or uploading. Disconnecting clears the readings, watch list and manual links. No control commands are sent. The display refreshes every 100 ms and can miss short pulses.
 
-The [Miniserver API](https://www.loxone.com/enen/kb/api/) publishes visualization states. Internal timers and logic pins may be unavailable. Live mode displays numeric and text states and cannot force values. The test suite uses local Gen 1 and TLS WebSocket simulators and an offscreen editor with fictional data. Set `LOXONESTUDIO_LIVE_PREVIEW` to an absolute PNG path to regenerate the preview.
+The [Miniserver API](https://www.loxone.com/enen/kb/api/) publishes visualization states. Internal timers and logic pins may be unavailable. Live mode displays numeric and text states and cannot force values. The test suite uses local Gen 1 and TLS WebSocket simulators and an offscreen editor with fictional data. Set `LOXSTUDIO_LIVE_PREVIEW` to an absolute PNG path to regenerate the preview.
 
 ## Manage multiple rooms
 
@@ -279,18 +279,18 @@ To try the import with the original project and the RoomLight example, remove bo
 4. Choose a channel and click **Use binding**. Hover over the row to distinguish devices with duplicate names. An occupied output cannot be taken from another page. RoomLight expects Boolean signals. For analog channels use only a suitable 0/1 value.
 5. Press **F5**, then **Save** for a private blueprint or **Compile** to create a new Config file. If Config changes the source on disk, reload it before exporting. Loading and validation send no commands to devices.
 
-You can also start the editor with both files, for example `dotnet run --project ./src/LoxoneStudio.Editor -- ./examples/lighting.json ./Sample/house.Loxone`. Opening a named JSON file makes **Save** update that file. Use **Save as** for a private copy. The JSON stores device and reference IDs. The source path, protocol commands and credentials stay outside the blueprint.
+You can also start the editor with both files, for example `dotnet run --project ./src/LoxStudio.Editor -- ./examples/lighting.json ./Sample/house.Loxone`. Opening a named JSON file makes **Save** update that file. Use **Save as** for a private copy. The JSON stores device and reference IDs. The source path, protocol commands and credentials stay outside the blueprint.
 
-The Windows test suite renders both dialogs offscreen with fictional channel names. Set `LOXONESTUDIO_PICKER_PREVIEW` or `LOXONESTUDIO_INSTANCES_PREVIEW` to an absolute PNG path before running `./test.ps1` to refresh a preview. The optional private project tests exercise selection, matching, bulk edits, undo, save, reopen and compilation without rendering any private device names.
+The Windows test suite renders both dialogs offscreen with fictional channel names. Set `LOXSTUDIO_PICKER_PREVIEW` or `LOXSTUDIO_INSTANCES_PREVIEW` to an absolute PNG path before running `./test.ps1` to refresh a preview. The optional private project tests exercise selection, matching, bulk edits, undo, save, reopen and compilation without rendering any private device names.
 
 ## Try it
 
-Open `LoxoneStudio.slnx` or run these commands from the workspace in PowerShell. The test script prefers the workspace SDK in `.tools/dotnet` when present. A fresh checkout needs a .NET 10 SDK.
+Open `LoxStudio.slnx` or run these commands from the workspace in PowerShell. The test script prefers the workspace SDK in `.tools/dotnet` when present. A fresh checkout needs a .NET 10 SDK.
 
 ```powershell
 ./test.ps1
 if (Test-Path ./.tools/dotnet) { $env:DOTNET_ROOT = (Resolve-Path ./.tools/dotnet).Path }
-$cli = './src/LoxoneStudio.Cli/bin/Release/net10.0/loxstudio.exe'
+$cli = './src/LoxStudio.Cli/bin/Release/net10.0/loxstudio.exe'
 & $cli preview ./examples/lighting.json
 & $cli preview ./examples/activity.json
 & $cli expand ./examples/rooms.json

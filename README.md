@@ -1,10 +1,10 @@
-# LoxoneStudio
+# LoxStudio
 
 **A Blueprint-based programming environment for Loxone smart homes.**
 
-LoxoneStudio is a Windows editor for creating, organizing and reusing home automation logic. Define a function once, use it across rooms with different parameters and hardware bindings, and compile the result into an editable native Loxone Config project.
+LoxStudio is a Windows editor for creating, organizing and reusing home automation logic. Define a function once, use it across rooms with different parameters and hardware bindings, and compile the result into an editable native Loxone Config project.
 
-![LoxoneStudio room Blueprint with lighting, shading and heating sections](docs/room-blueprint.png)
+![LoxStudio room Blueprint with lighting, shading and heating sections](docs/room-blueprint.png)
 
 *Screenshots show a fictional demo house with synthetic device bindings.*
 
@@ -90,10 +90,10 @@ Run from the repository root in PowerShell:
 .\publish.ps1
 ```
 
-Open `Build\LoxoneStudio.exe`. To develop or run directly from source:
+Open `Build\LoxStudio.exe`. To develop or run directly from source:
 
 ```powershell
-dotnet run --project src/LoxoneStudio.Editor
+dotnet run --project src/LoxStudio.Editor
 ```
 
 Open a bundled example such as [RoomLight](examples/lighting.json) to explore the function editor without hardware. The [workspace guide](docs/workspace.md) explains how to map functions to a source Config project. A local `Home.loxstudio` file beside the executable can open your own workspace automatically on startup.
@@ -101,9 +101,9 @@ Open a bundled example such as [RoomLight](examples/lighting.json) to explore th
 ### Build and test
 
 ```powershell
-dotnet build LoxoneStudio.slnx -c Release
-dotnet test tests/LoxoneStudio.Tests -c Release
-dotnet test tests/LoxoneStudio.Editor.Tests -c Release
+dotnet build LoxStudio.slnx -c Release
+dotnet test tests/LoxStudio.Tests -c Release
+dotnet test tests/LoxStudio.Editor.Tests -c Release
 ```
 
 The test suite covers expansion, native XML preservation, optional functionality, signal and hardware binding, simulation, schedules, room mappings, live connection protocols and editor interactions. Private integration fixtures are optional and are kept locally.
@@ -121,4 +121,4 @@ The test suite covers expansion, native XML preservation, optional functionality
 
 Keep personal Blueprint workspaces, `.loxstudio` launch files, native Config files, Miniserver backups and credentials on your own machine. The repository excludes local project files and `Build/`, `Sample/` and `.tools/`. Public examples and documentation use generic or synthetic data.
 
-LoxoneStudio is an independently developed project for the Loxone ecosystem.
+LoxStudio is an independently developed project for the Loxone ecosystem.

@@ -10,17 +10,17 @@ if (Test-Path -LiteralPath "$PSScriptRoot/.tools/dotnet/dotnet.exe") {
     $sdk = "$env:DOTNET_ROOT/dotnet.exe"
 }
 if ($Sample) {
-    $env:LOXONESTUDIO_SAMPLE = (Resolve-Path -LiteralPath $Sample).Path
+    $env:LOXSTUDIO_SAMPLE = (Resolve-Path -LiteralPath $Sample).Path
 }
 $buildOptions = @()
 if ($NoRestore) { $buildOptions += '--no-restore' }
-& $sdk build "$PSScriptRoot/LoxoneStudio.slnx" --configuration Release -m:1 @buildOptions
+& $sdk build "$PSScriptRoot/LoxStudio.slnx" --configuration Release -m:1 @buildOptions
 if ($LASTEXITCODE) { throw 'Build failed.' }
-& $sdk test "$PSScriptRoot/tests/LoxoneStudio.Tests" --configuration Release --no-build -m:1
+& $sdk test "$PSScriptRoot/tests/LoxStudio.Tests" --configuration Release --no-build -m:1
 if ($LASTEXITCODE) { throw 'Tests failed.' }
-& $sdk test "$PSScriptRoot/tests/LoxoneStudio.Editor.Tests" --configuration Release --no-build -m:1
+& $sdk test "$PSScriptRoot/tests/LoxStudio.Editor.Tests" --configuration Release --no-build -m:1
 if ($LASTEXITCODE) { throw 'Editor tests failed.' }
-$cli = "$PSScriptRoot/src/LoxoneStudio.Cli/bin/Release/net10.0/loxstudio.dll"
+$cli = "$PSScriptRoot/src/LoxStudio.Cli/bin/Release/net10.0/loxstudio.dll"
 $graph = & $sdk $cli expand "$PSScriptRoot/examples/rooms.json" | ConvertFrom-Json
 if ($LASTEXITCODE -or $graph.Blocks.Count -ne 2 -or $graph.Wires.Count -ne 6 -or $graph.Storage.Count -ne 5) {
     throw 'Room example failed.'

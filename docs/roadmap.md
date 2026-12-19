@@ -1,4 +1,4 @@
-# LoxoneStudio roadmap
+# LoxStudio roadmap
 
 These are planned directions. The scope and order may change as the editor evolves.
 
